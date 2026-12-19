@@ -1,0 +1,49 @@
+# Render the website with Quarto and publish it with GitHub Pages, at https://osgeo.id/pygrass-climate-analysis/
+# (the osgeoid organisation's Pages domain). In the repository settings, Pages > Source must be "GitHub Actions".
+#
+# The chapters are executed notebooks and _quarto.yml disables execution, so the build needs Quarto and a
+# Python with Jupyter's file format libraries only: no GRASS, no data.
+name: Publish site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install jupyter nbformat
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.11.9
+      - run: quarto render
+      - name: Check language pairs, links and anchors
+        run: python .github/scripts/check_site.py _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

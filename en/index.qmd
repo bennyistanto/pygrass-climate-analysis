@@ -1,0 +1,143 @@
+---
+title: "Drought and rainy-season analysis with GRASS and Python"
+description: "A tutorial series by OSGeo Indonesia: drought and rainy-season analysis in GRASS driven from Python, on AgERA5 data for Nusa Tenggara Timur."
+toc: false
+---
+
+# Drought and rainy-season analysis with GRASS and Python
+
+![](../assets/figures/dry-to-wet.svg){fig-alt="Drawing of a savanna landscape in Nusa Tenggara Timur, dry under the sun on the left and green under rain clouds on the right, with lontar palms and two Sumba houses. A grid of raster cells covers the land on the right, and a row of rain bars along the foot grows from low to high, with the first high bar in green." width="100%"}
+
+In Nusa Tenggara Timur (NTT), January brings 284 mm of rain on average and August 12 mm (1991-2020, ledger C119).
+When the rains start, and how hard the dry season pulls water from crops and soil, matter to everyone who
+plants on rain. This series computes both from
+47 years of daily weather data, and at every step asks the next question: **how do you know the answer is right?**
+
+You drive [GRASS](https://grass.osgeo.org/) 8.5 from Python, mostly through its pygrass library. You import daily
+[AgERA5](https://cds.climate.copernicus.eu/datasets/sis-agrometeorological-indicators?tab=overview) weather for
+1979-2025 as GRASS time series, compute reference evapotranspiration and compare it with AgERA5's own, build the
+Evaporative Demand Drought Index (EDDI), summarise it by district and across every El Nino of the record, and date the
+start of the rainy season by BMKG's rule. Results are checked against their source files, against independent
+calculations in Python, or against AgERA5's own values, and every chapter ends with a checkpoint.
+
+**Who it is for.** Readers at home with Python and with climate or GIS data, but new to GRASS. Each chapter builds on
+the ones before it.
+
+## What this tutorial is, and is not
+
+This is a tutorial about doing climate analysis in GRASS from Python: building time series, computing indices from
+them, and checking every result. It is not a drought monitor or a season forecast, and its maps are not advice for
+planting or for managing water.
+
+- **The data come from a reanalysis, not from rain gauges.** AgERA5 is a grid of 0.1 by 0.1 degree, about 11 km at
+  NTT, derived from the ERA5 reanalysis (Chapter 1). A cell's value is not what a station in that cell would have
+  measured.
+- **The rainy-season dates are not BMKG's.** BMKG applies its rule to station averages over season zones (Zona Musim).
+  Chapter 7 applies it to each grid cell and says where else it adapts the rule. For the official outlook, read
+  BMKG's season bulletins.
+- **EDDI measures evaporative demand, not drought on the ground.** Its own user guide says it "doesn't directly
+  measure" conditions on the ground (ledger D18). The baseline (1991-2020), the reference crop and the category
+  breaks are choices that Chapters 4 and 5 explain; other choices give other numbers.
+- **The district figures rest on simplified boundaries** from geoBoundaries. Near a border, simplification can move a
+  cell from one district to the next (Chapter 6).
+- **The results are about NTT from 1979 to 2025.** The El Nino test of Chapter 7 rests on 15 El Nino seasons. The
+  methods carry over to other places and periods; the numbers do not.
+- **It is not a full course in GRASS.** It uses the parts this analysis needs, mostly rasters and the temporal
+  framework. Vector attribute tables are left out, because their database drivers fail on the Windows build used here
+  (Chapter 6).
+
+**GRASS at the centre, not alone.** Each program has its own part:
+
+| Software | What it does here |
+|------|------------------|
+| GRASS 8.5 | holds every map; the computational region, raster algebra (`r.mapcalc`), the temporal framework (`t.*`) for daily and monthly time series, zonal statistics, exports |
+| pygrass | runs GRASS tools from Python (`Module`, `ParallelModuleQueue`), sets the region, reads rasters into NumPy |
+| `grass.script`, `grass.jupyter` | parse the output of GRASS tools; draw maps and animations in the notebook |
+| GDAL | reads AgERA5 and the elevation tiles for GRASS, and writes the exports |
+| xarray, NumPy, pandas | read AgERA5 files directly, and recompute GRASS results independently to check them |
+| cdsapi | downloads AgERA5 from the Copernicus Climate Data Store |
+| Matplotlib | the figures that follow each step |
+
+## The workflow
+
+Each box is a source or a set of GRASS maps; each arrow is a step, labelled with the chapter that takes it.
+
+```{mermaid}
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  A["AgERA5 daily weather<br/>Copernicus CDS"] -->|Ch 1| P["GRASS project and region<br/>matched to the AgERA5 grid"]
+  P -->|Ch 2| L["tmax_2015, tmin_2015<br/>one year, to learn the tools"]
+  P -->|Ch 3| R["six daily time series, 1979-2025<br/>tmax, tmin, tdew, ws10, srad, et0"]
+  A --> R
+  D["Elevation<br/>Copernicus GLO-90"] -->|Ch 4| E["elev<br/>elevation per AgERA5 cell"]
+  R -->|Ch 4| ET["etos, etrs<br/>reference ET per day,<br/>etos checked against et0"]
+  E --> ET
+  ET -->|Ch 5| EDDI["eddi_01m ... eddi_12m<br/>EDDI at four timescales"]
+  B["Districts<br/>geoBoundaries"] -->|Ch 6| DI["districts_r<br/>NTT districts"]
+  N["El Nino episodes<br/>NOAA RONI"] --> OUT
+  EDDI -->|Ch 6| OUT["EDDI by district, El Nino events<br/>animated map, exports"]
+  DI --> OUT
+  A -->|Ch 7| PR["precip, precip_das<br/>daily and dasarian rain"]
+  PR -->|Ch 7| ON["onset_cum<br/>start of the rainy season"]
+  DI --> ON
+  N --> ON
+```
+
+## Chapters
+
+| | Chapter | What you build |
+|---|---|---|
+| 1 | [Setup and data planning](01-setup-and-data-planning.ipynb) | A GRASS session started from Python, a project, a region that lines up with the AgERA5 grid, and one day of data imported and checked against its source |
+| 2 | [GRASS for climate data](02-grass-for-climate.ipynb) | One year of daily maximum and minimum temperature as GRASS time series; the region, raster algebra, masks, the temporal framework and parallel imports |
+| 3 | [Importing the record and checking it](03-import-and-qc.ipynb) | Six AgERA5 variables for 1979-2025 as GRASS time series, with quality checks |
+| 4 | [Reference evapotranspiration in GRASS](04-reference-et.ipynb) | Daily ASCE reference evapotranspiration for every day of the record, checked against AgERA5's |
+| 5 | [The Evaporative Demand Drought Index](05-eddi.ipynb) | Monthly EDDI at four timescales, drought categories, and one event followed through them |
+| 6 | [Analysis and communication](06-analysis-and-communication.ipynb) | EDDI by district, every El Nino of the record compared, an animated map, exports and a manifest |
+| 7 | [When the rains start](07-rainy-season-onset.ipynb) | The start of the rainy season by BMKG's rule and by a cumulative rule, and a test of whether it comes later in El Nino seasons |
+
+Each chapter opens with "At a glance": what it builds, what it needs from the chapters before it, and how long it took
+to run when it was tested.
+
+## Before you start
+
+- **Software:** all of it is free and open source, in one conda environment,
+  [`environment.yml`](../environment.yml), with GRASS 8.5 from conda-forge. Chapter 1 explains the install.
+- **Tested on:** Windows 11 with the conda-forge GRASS 8.5.0 and Python 3.14. conda-forge publishes the same GRASS
+  for Linux and macOS, but the chapters have not been run there.
+- **Data:** AgERA5 from the Copernicus Climate Data Store, which needs a free account (Chapter 1), or a local AgERA5
+  archive if you have one. Chapters 4 and 6 download elevation tiles, district boundaries and NOAA's ENSO index
+  without an account. Downloads, the GRASS database and outputs go to folders you choose in
+  [`config.yml`](../config.yml), outside any cloud-synced folder.
+- **Two sizes:** by default Chapters 3 and 4 use the teaching years 2015 and 2016. Chapters 5 to 7 need the whole
+  record: set `run_full: true` in `config.yml` (Chapter 3).
+- **Space and time:** with the whole record, the GRASS database grows to about 1.1 GB of data in about 1.9 million
+  files. It takes about 4.3 GB of disk space, because most files are tiny and the file system also needs space to keep
+  track of each one (Windows NTFS drive, ledger C120). The prepared AgERA5 files add about 0.4 GB. The
+  seven chapters ran in about two and a half hours on the author's computer, with the AgERA5 data already on disk.
+  Except for the disk space, these are the sums of the chapters' "At a glance" figures. Downloading from the CDS takes longer: in Chapter 3, ten downloads
+  for two years took about 40 minutes.
+- **The notebooks:** every chapter on this site is a Jupyter notebook shown with the outputs of the author's run.
+  The "View source" link at the foot of each page opens it on GitHub, where you can download it and run it yourself.
+  Each chapter ends with a checkpoint that stops with an error if its results are not what the chapter expects.
+
+## Where the numbers come from
+
+Every number in the chapters comes from a cell output in the same chapter or from a row of the
+[sources page](sources.qmd), which says how it was measured or where it was read.
+
+## Bahasa Indonesia
+
+The whole series is also available in [Bahasa Indonesia](../id/index.qmd).
+
+## Repository
+
+Source, issues and history: [github.com/osgeoid/pygrass-climate-analysis](https://github.com/osgeoid/pygrass-climate-analysis).
+Corrections and questions are welcome as [issues](https://github.com/osgeoid/pygrass-climate-analysis/issues).
+Maintainer: Benny Istanto. Part of the tutorials of [OSGeo Indonesia](https://osgeo.id/).
+
+## Licence
+
+Code and text under the [Mozilla Public License 2.0](https://github.com/osgeoid/pygrass-climate-analysis/blob/main/LICENSE).
+The data keep their own terms: AgERA5 is under the CC-BY licence of the Copernicus Climate Change Service (ledger A1),
+and the geoBoundaries district and province layers are under CC BY 3.0 IGO and ODbL 1.0 (ledger A42). The chapters cite
+the elevation data and NOAA's ENSO index where they use them.

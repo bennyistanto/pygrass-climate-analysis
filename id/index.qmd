@@ -1,0 +1,148 @@
+---
+title: "Analisis kekeringan dan musim hujan dengan GRASS dan Python"
+description: "Seri tutorial OSGeo Indonesia: analisis kekeringan dan musim hujan di GRASS yang dikendalikan dari Python, dengan data AgERA5 untuk Nusa Tenggara Timur."
+toc: false
+---
+
+# Analisis kekeringan dan musim hujan dengan GRASS dan Python
+
+![](../assets/figures/dry-to-wet.svg){fig-alt="Gambar lanskap sabana di Nusa Tenggara Timur, kering di bawah matahari di sebelah kiri dan hijau di bawah awan hujan di sebelah kanan, dengan pohon lontar dan dua rumah adat Sumba. Grid sel raster menutupi daratan di sebelah kanan, dan deretan batang curah hujan di bagian bawah naik dari rendah ke tinggi, dengan batang tinggi pertama berwarna hijau." width="100%"}
+
+Di Nusa Tenggara Timur (NTT), rata-rata curah hujan Januari 284 mm dan Agustus 12 mm (1991-2020, ledger C119).
+Kapan hujan mulai turun, dan seberapa kuat musim kemarau menarik air dari tanaman dan tanah, penting bagi siapa pun
+yang bertanam mengandalkan hujan. Seri ini menghitung keduanya dari 47 tahun data cuaca harian, dan di setiap langkah mengajukan pertanyaan
+berikutnya: **bagaimana Anda tahu jawabannya benar?**
+
+Anda mengendalikan [GRASS](https://grass.osgeo.org/) 8.5 dari Python, sebagian besar melalui pustaka pygrass. Anda
+mengimpor data cuaca harian [AgERA5](https://cds.climate.copernicus.eu/datasets/sis-agrometeorological-indicators?tab=overview)
+untuk 1979-2025 sebagai deret waktu GRASS, menghitung evapotranspirasi acuan dan membandingkannya dengan milik AgERA5,
+membangun Evaporative Demand Drought Index (EDDI), meringkasnya per kabupaten/kota dan untuk setiap El Nino dalam
+rekaman, lalu menentukan awal musim hujan menurut aturan BMKG. Hasilnya diperiksa terhadap berkas sumbernya, terhadap
+perhitungan independen di Python, atau terhadap nilai AgERA5 sendiri, dan setiap bab diakhiri dengan checkpoint.
+
+**Untuk siapa.** Pembaca yang terbiasa dengan Python dan data iklim atau SIG, tetapi baru mengenal GRASS. Setiap bab
+dibangun di atas bab-bab sebelumnya.
+
+## Cakupan dan batasan tutorial ini
+
+Ini adalah tutorial tentang analisis iklim di GRASS dari Python: membangun deret waktu, menghitung indeks darinya, dan
+memeriksa setiap hasil. Ini bukan sistem pemantauan kekeringan atau prakiraan musim, dan petanya bukan saran untuk
+bertanam atau mengelola air.
+
+- **Datanya berasal dari reanalisis, bukan dari penakar hujan.** AgERA5 adalah grid 0.1 x 0.1 derajat, sekitar 11 km
+  di NTT, yang diturunkan dari reanalisis ERA5 (Bab 1). Nilai suatu sel bukan nilai yang akan diukur oleh stasiun di
+  dalam sel itu.
+- **Tanggal awal musim hujannya bukan tanggal BMKG.** BMKG menerapkan aturannya pada rata-rata stasiun di setiap Zona
+  Musim (ZOM). Bab 7 menerapkannya pada setiap sel grid dan menyebutkan penyesuaian lain yang dilakukannya. Untuk
+  informasi resmi, bacalah buletin prakiraan musim BMKG.
+- **EDDI mengukur kebutuhan evaporatif (*evaporative demand*), bukan kekeringan di lapangan.** Panduan penggunanya
+  sendiri menyatakan bahwa EDDI "doesn't directly measure" kondisi di lapangan (ledger D18). Periode acuan
+  (1991-2020), tanaman acuan, dan batas kategorinya adalah pilihan yang dijelaskan di Bab 4 dan 5; pilihan lain
+  memberi angka lain.
+- **Angka per kabupaten/kota bertumpu pada batas wilayah yang disederhanakan** dari geoBoundaries. Di dekat batas,
+  penyederhanaan dapat memindahkan satu sel ke kabupaten/kota tetangganya (Bab 6).
+- **Hasilnya berlaku untuk NTT dari 1979 sampai 2025.** Uji El Nino di Bab 7 bertumpu pada 15 musim El Nino.
+  Metodenya dapat dibawa ke tempat dan periode lain; angkanya tidak.
+- **Ini bukan kursus GRASS yang lengkap.** Tutorial ini memakai bagian yang diperlukan analisis ini, terutama raster
+  dan temporal framework. Tabel atribut vektor tidak dipakai, karena driver basis datanya gagal pada build Windows
+  yang digunakan di sini (Bab 6).
+
+**GRASS sebagai inti, bukan satu-satunya.** Setiap program memiliki bagiannya sendiri:
+
+| Perangkat lunak | Perannya di sini |
+|------|------------------|
+| GRASS 8.5 | menyimpan semua peta; *computational region*, aljabar raster (`r.mapcalc`), temporal framework (`t.*`) untuk deret waktu harian dan bulanan, statistik zonal, ekspor |
+| pygrass | menjalankan tool GRASS dari Python (`Module`, `ParallelModuleQueue`), mengatur region, membaca raster ke NumPy |
+| `grass.script`, `grass.jupyter` | mengurai keluaran tool GRASS; menampilkan peta dan animasi di notebook |
+| GDAL | membaca AgERA5 dan tile elevasi untuk GRASS, dan menulis hasil ekspor |
+| xarray, NumPy, pandas | membaca berkas AgERA5 secara langsung, dan menghitung ulang hasil GRASS secara independen untuk memeriksanya |
+| cdsapi | mengunduh AgERA5 dari Copernicus Climate Data Store |
+| Matplotlib | grafik yang menyertai setiap langkah |
+
+## Alur kerja
+
+Setiap kotak adalah sumber data atau sekumpulan peta GRASS; setiap panah adalah satu langkah, diberi label bab yang
+mengerjakannya.
+
+```{mermaid}
+%%{init: {"theme": "neutral"}}%%
+flowchart TB
+  A["Cuaca harian AgERA5<br/>Copernicus CDS"] -->|Bab 1| P["Project dan region GRASS<br/>sejajar dengan grid AgERA5"]
+  P -->|Bab 2| L["tmax_2015, tmin_2015<br/>satu tahun, untuk mempelajari alatnya"]
+  P -->|Bab 3| R["enam deret waktu harian, 1979-2025<br/>tmax, tmin, tdew, ws10, srad, et0"]
+  A --> R
+  D["Elevasi<br/>Copernicus GLO-90"] -->|Bab 4| E["elev<br/>elevasi per sel AgERA5"]
+  R -->|Bab 4| ET["etos, etrs<br/>ET acuan per hari,<br/>etos diperiksa terhadap et0"]
+  E --> ET
+  ET -->|Bab 5| EDDI["eddi_01m ... eddi_12m<br/>EDDI pada empat skala waktu"]
+  B["Kabupaten/kota<br/>geoBoundaries"] -->|Bab 6| DI["districts_r<br/>kabupaten/kota di NTT"]
+  N["Episode El Nino<br/>NOAA RONI"] --> OUT
+  EDDI -->|Bab 6| OUT["EDDI per kabupaten/kota, kejadian El Nino<br/>peta animasi, ekspor"]
+  DI --> OUT
+  A -->|Bab 7| PR["precip, precip_das<br/>hujan harian dan dasarian"]
+  PR -->|Bab 7| ON["onset_cum<br/>awal musim hujan"]
+  DI --> ON
+  N --> ON
+```
+
+## Bab
+
+| | Bab | Yang Anda bangun |
+|---|---|---|
+| 1 | [Persiapan dan perencanaan data](01-setup-and-data-planning.ipynb) | Sesi GRASS yang dimulai dari Python, sebuah project, region yang sejajar dengan grid AgERA5, dan satu hari data yang diimpor serta diperiksa terhadap sumbernya |
+| 2 | [GRASS untuk data iklim](02-grass-for-climate.ipynb) | Data suhu maksimum dan minimum harian satu tahun sebagai deret waktu GRASS; region, aljabar raster, mask, temporal framework, dan impor paralel |
+| 3 | [Mengimpor rekaman data dan memeriksanya](03-import-and-qc.ipynb) | Enam variabel AgERA5 untuk 1979-2025 sebagai deret waktu GRASS, dengan pemeriksaan kualitas |
+| 4 | [Evapotranspirasi acuan di GRASS](04-reference-et.ipynb) | Evapotranspirasi acuan ASCE untuk setiap hari dalam rekaman, diperiksa terhadap milik AgERA5 |
+| 5 | [Evaporative Demand Drought Index](05-eddi.ipynb) | EDDI bulanan pada empat skala waktu, kategori kekeringan, dan satu kejadian yang diikuti melalui keempatnya |
+| 6 | [Analisis dan komunikasi](06-analysis-and-communication.ipynb) | EDDI per kabupaten/kota, perbandingan setiap El Nino dalam rekaman, peta animasi, ekspor, dan manifest |
+| 7 | [Kapan hujan dimulai](07-rainy-season-onset.ipynb) | Awal musim hujan menurut aturan BMKG dan menurut aturan kumulatif, serta uji apakah awal musim datang lebih lambat pada musim El Nino |
+
+Setiap bab dibuka dengan "Sekilas": apa yang dibangunnya, apa yang diperlukannya dari bab-bab sebelumnya, dan berapa
+lama waktu eksekusinya saat diuji.
+
+## Sebelum mulai
+
+- **Perangkat lunak:** semuanya bebas dan sumber terbuka, dalam satu environment conda,
+  [`environment.yml`](../environment.yml), dengan GRASS 8.5 dari conda-forge. Bab 1 menjelaskan instalasinya.
+- **Diuji pada:** Windows 11 dengan GRASS 8.5.0 dari conda-forge dan Python 3.14. conda-forge juga menerbitkan GRASS
+  yang sama untuk Linux dan macOS, tetapi bab-bab ini belum dijalankan di sana.
+- **Data:** AgERA5 dari Copernicus Climate Data Store, yang memerlukan akun gratis (Bab 1), atau arsip AgERA5 lokal
+  jika Anda memilikinya. Bab 4 dan 6 mengunduh tile elevasi, batas kabupaten/kota, dan indeks ENSO dari NOAA tanpa
+  akun. Unduhan, GRASS database, dan keluaran disimpan di folder yang Anda pilih di [`config.yml`](../config.yml), di
+  luar folder yang disinkronkan ke cloud.
+- **Dua ukuran:** secara bawaan Bab 3 dan 4 memakai tahun-tahun latihan 2015 dan 2016. Bab 5 sampai 7 memerlukan seluruh
+  rekaman: atur `run_full: true` di `config.yml` (Bab 3).
+- **Ruang disk dan waktu:** dengan seluruh rekaman, GRASS database tumbuh menjadi sekitar 1.1 GB data dalam sekitar
+  1.9 juta berkas. Ruang disk yang terpakai sekitar 4.3 GB, karena sebagian besar berkas sangat kecil dan sistem berkas
+  juga memerlukan ruang untuk mencatat setiap berkas (drive NTFS di Windows, ledger C120). Berkas AgERA5 yang sudah disiapkan
+  menambah sekitar 0.4 GB. Ketujuh bab berjalan sekitar dua setengah jam di komputer penulis, dengan data AgERA5 sudah
+  ada di disk. Selain ruang disk, angka-angka ini adalah jumlah dari kotak "Sekilas" setiap bab. Mengunduh dari CDS memakan waktu lebih lama: di Bab 3,
+  sepuluh unduhan untuk dua tahun memerlukan sekitar 40 menit.
+- **Notebook:** setiap bab di situs ini adalah notebook Jupyter yang ditampilkan beserta keluaran dari eksekusi
+  penulis. Tautan "View source" di bagian bawah setiap halaman membukanya di GitHub, tempat Anda dapat mengunduh dan
+  menjalankannya sendiri. Setiap bab diakhiri dengan checkpoint yang berhenti dengan galat jika hasilnya tidak sesuai
+  dengan yang diharapkan bab itu.
+- **Bahasa:** teks diterjemahkan dari edisi bahasa Inggris; kode, keluaran sel, dan label gambar tetap dalam bahasa
+  Inggris (lihat Bab 1).
+
+## Asal angka-angka
+
+Setiap angka dalam bab-bab tutorial berasal dari keluaran sel di bab yang sama atau dari satu baris di
+[halaman sumber](sources.qmd), yang menyatakan cara pengukurannya atau tempat angka itu dibaca.
+
+## English
+
+Seluruh seri ini juga tersedia dalam [bahasa Inggris](../en/index.qmd).
+
+## Repositori
+
+Kode sumber, issue, dan riwayat: [github.com/osgeoid/pygrass-climate-analysis](https://github.com/osgeoid/pygrass-climate-analysis).
+Koreksi dan pertanyaan dapat diajukan sebagai [issue](https://github.com/osgeoid/pygrass-climate-analysis/issues).
+Pengelola: Benny Istanto. Bagian dari tutorial [OSGeo Indonesia](https://osgeo.id/).
+
+## Lisensi
+
+Kode dan teks berlisensi [Mozilla Public License 2.0](https://github.com/osgeoid/pygrass-climate-analysis/blob/main/LICENSE).
+Data mengikuti ketentuannya masing-masing: AgERA5 berlisensi CC-BY dari Copernicus Climate Change Service (ledger A1),
+dan lapisan kabupaten/kota serta provinsi dari geoBoundaries berlisensi CC BY 3.0 IGO dan ODbL 1.0 (ledger A42). Bab-bab
+tutorial mengutip data elevasi dan indeks ENSO dari NOAA di tempat keduanya digunakan.

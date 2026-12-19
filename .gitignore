@@ -1,3 +1,15 @@
+# --- pygrass-climate-analysis -------------------------------------------------------------
+# Working files: drafts, probes, run logs, intermediate notebooks (tools/ writes to temp/gen and temp/runs)
+temp/
+# Rendered site and Quarto cache: the publishing workflow renders the site, nothing rendered is committed
+_site/
+# Data never goes in the repository: downloads, GRASS databases and outputs live outside it (config.yml)
+data/
+grassdata/
+*.nc
+*.zip
+# --------------------------------------------------------------------------------------------
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -221,3 +233,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+/.quarto/
+**/*.quarto_ipynb
+
+# AI
+.claude/
+temp/
+HANDOFF.md
+CLAUDE.md

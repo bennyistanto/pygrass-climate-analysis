@@ -1,0 +1,21 @@
+# Environment for the pygrass-climate-analysis tutorial series.
+# Create with:  conda env create -f environment.yml
+# Verified on Windows 11 on 2026-11-27 (GRASS 8.5.0, Python 3.14). Windows also needs the
+# OpenMP DLL step in Chapter 1, section 2.1.
+name: climate
+channels:
+  - conda-forge
+dependencies:
+  - python=3.14
+  - grass=8.5
+  - libgdal-netcdf          # GDAL netCDF driver, used by r.in.gdal for AgERA5 files
+  - xarray
+  - netcdf4
+  - rioxarray
+  - cdsapi>=0.7.7
+  - pyyaml
+  - pandas
+  - matplotlib
+  - jupyterlab
+  - ipykernel
+  - pytest

@@ -1,0 +1,323 @@
+# Bab 7, edisi Bahasa Indonesia. Build: python tools/build_id.py 7
+# `en` is the sha1[:12] of the English markdown cell; the build stops when it no longer matches.
+# Section 1 quotes the BMKG Bali bulletin and Giarno et al. (2012) in their original Indonesian (ledger A45, A46),
+# where the English edition paraphrases them.
+chapter: 7
+comments:
+  "# in memory only": "# hanya di memori"
+  "# season 2015 = Aug 2015 to Jul 2016": "# musim 2015 = Agu 2015 sampai Jul 2016"
+  "# complete seasons: 1979-80 to 2024-25": "# musim lengkap: 1979-80 sampai 2024-25"
+  "# baseline seasons 1991-92 to 2020-21": "# musim periode acuan 1991-92 sampai 2020-21"
+  "# also from interrupted runs": "# juga dari eksekusi yang terhenti"
+  "# registers only new maps": "# hanya mendaftarkan peta baru"
+  "# derived datasets inherit the input's title and type: give them their own, and units on every map": "# dataset turunan mewarisi judul dan tipe masukannya: beri judul sendiri, dan satuan pada setiap peta"
+  "# 1-10 August, mean 1991-2020": "# 1-10 Agustus, rata-rata 1991-2020"
+  "# no onset = 400, latest": "# tanpa awal musim = 400, paling akhir"
+  "# no onset ranks latest": "# tanpa awal musim berperingkat paling akhir"
+  "# datasets rebuilt in this kernel: anything made from them is rebuilt too": "# dataset yang dibangun ulang di kernel ini: apa pun yang dibuat darinya ikut dibangun ulang"
+  "# cells with no season where both rules found an onset give an all-NaN median": "# sel tanpa satu musim pun yang awal musimnya ditemukan kedua aturan menghasilkan median yang seluruhnya NaN"
+  "# the season and the weeks after it, for late onsets": "# musim itu dan minggu-minggu sesudahnya, untuk awal musim yang terlambat"
+  "# SON is centred on October": "# SON berpusat pada Oktober"
+  "# p is never 0: the smallest possible is 1 / 10,001": "# p tidak pernah 0: nilai terkecil yang mungkin adalah 1 / 10 001"
+cells:
+  - n: 0
+    en: 024b56c0c6cd
+    id: |
+      Seri tutorial: **Analisis kekeringan dan musim hujan dengan GRASS dan Python**
+
+      # Bab 7: Kapan Hujan Dimulai
+  - n: 1
+    en: 2d442369468d
+    id: |
+      **Sekilas**
+
+      - **Yang akan Anda bangun:** presipitasi harian AgERA5 untuk NTT sebagai deret waktu GRASS; total 10 harian (dasarian) menurut kalender yang dipakai BMKG; awal musim hujan untuk setiap sel daratan NTT dan setiap musim menurut dua definisi, aturan dasarian BMKG dan aturan curah hujan kumulatif, dengan `t.rast.accumulate` dan `t.rast.accdetect` milik GRASS; perbandingan keduanya; dan uji apakah hujan dimulai lebih lambat pada musim El Nino.
+      - **Yang Anda perlukan:** Bab 6 (raster kabupaten/kota `districts_r` di mapset `ch06`, dan halaman RONI yang disimpannya di `paths.downloads/enso`, atau koneksi ke NOAA) dan presipitasi AgERA5 untuk 1979-2025 (arsip lokal, atau 47 unduhan CDS tahunan melalui fungsi bantu Bab 3). Uji El Nino memerlukan setiap musim, sehingga bab ini selalu menyiapkan rekaman lengkap dan menyimpannya di memori: 141 MB, dan sesaat sekitar 340 MB lebih saat bagian 3 menjumlahkan dasarian serta sekitar 510 MB lebih selama pemeriksaan hujan ringan di bagian 7 (diukur, ledger C113). GRASS mengimpor 2015-2017 dan membangun total dasarian untuk tahun-tahun itu; `run_full: true` memperluas kedua langkah itu menjadi 1979-2025 (17 167 peta harian ditambah 1 692 total dasarian dan peta sampler sebanyak itu pula). Langkah akumulasi dan awal musim di GRASS selalu memakai musim latihan 2015-16 dan 2016-17.
+      - **Waktu dan ruang disk:** saat diuji di Windows 11 dengan 8 dari 80 CPU logis terpakai, 1 036 detik (sekitar 17 menit) seluruhnya, dengan presipitasi yang sudah disiapkan: penyiapan 3 detik (penyiapan pertama dari arsip lokal memakan waktu 54 detik lagi), impor dan pendaftaran 52 detik, total dasarian 77 detik (sampler 43 detik, agregasi 34 detik), `t.rast.accumulate` 309 detik dan `t.rast.accdetect` 407 detik untuk kedua musim latihan. Mapset `ch07` berakhir dengan 37 272 berkas dan 19 MB.
+      - **Bahasa:** teks diterjemahkan dari edisi bahasa Inggris; kode, keluaran sel, dan label gambar tetap dalam bahasa Inggris (lihat Bab 1). Kutipan dari sumber dibiarkan dalam bahasa aslinya; buletin BMKG dan Giarno et al. dikutip dalam bahasa Indonesia aslinya.
+  - n: 2
+    en: 474f37fb9e59
+    id: |
+      **Tujuan pembelajaran.** Setelah bab ini Anda dapat:
+
+      1. Menambahkan variabel baru ke basis data dengan memakai ulang penyiapan, impor, dan pelabelan dari Bab 3, serta memeriksanya sebelum dipakai.
+      2. Mengagregasi deret harian ke periode kalender yang panjangnya tidak tetap (dasarian) dengan `t.rast.aggregate.ds` dan sebuah dataset sampling.
+      3. Menjalankan akumulasi siklik dengan `t.rast.accumulate`, mendeteksi ambang dengan `t.rast.accdetect`, dan memeriksa keduanya terhadap numpy.
+      4. Mengimplementasikan aturan lembaga (BMKG) dan aturan dari literatur (Naylor et al. 2007), dan menjelaskan di mana dan mengapa keduanya tidak sepakat.
+      5. Menguji klaim yang diterbitkan dengan musim, bukan sel, sebagai satuan, dan menyatakan seberapa banyak yang dapat ditunjukkan uji itu.
+  - n: 3
+    en: 782ec03e3aa1
+    id: |
+      ## Persiapan
+
+      Kernel dimulai di mapset baru, `ch07`, dengan `ch06` di search path untuk raster kabupaten/kota. Bab ini menulis peta presipitasinya ke `ch07` sendiri: sesi GRASS hanya menulis ke mapset saat ini (Bab 3, bagian 7), dan `agera5` adalah milik Bab 3.
+
+      Presipitasi tidak ada dalam daftar variabel di `config.yml`, karena daftar itu mengendalikan impor Bab 3; sel ini menambahkan entrinya ke pengaturan di memori saja. `Precipitation_Flux` adalah nama variabel di dalam berkas AgERA5, dalam mm per hari (ledger C108). Seperti di Bab 6, `GRASS_OVERWRITE=0` berarti GRASS tidak mengganti apa pun kecuali sebuah panggilan menyatakan `overwrite=True`, dan `NPROCS=1` memberi setiap tool satu thread kecuali sebuah panggilan meminta lebih, seperti yang dilakukan panggilan paralel di sini dengan `nprocs=NPROCS`.
+  - n: 4
+    en: f3a48fb16501
+    id: |
+      **Musim dan tahun.** Musim di sini dinamai menurut tahun mulainya: musim 2015 berlangsung dari 1 Agustus 2015 sampai 31 Juli 2016, ditulis 2015-16. Rekaman 1979-2025 memuat 46 musim lengkap, 1979-80 sampai 2024-25. Periode acuan, yang menjadi pembanding untuk menyebut awal musim lebih cepat atau lebih lambat, adalah 30 musim 1991-92 sampai 2020-21, sedekat mungkin dengan periode normal BMKG 1991-2020 yang dapat dicapai dengan musim utuh (ledger A45). Musim latihan adalah 2015-16 dan 2016-17, dari `teaching_years` di `config.yml`; untuk menutup musim kedua dan melihat dua dasarian ke musim berikutnya, GRASS memerlukan tahun 2015 sampai 2017.
+  - n: 5
+    en: 57dda5b4ce98
+    id: |
+      ## 1. Dua cara menyatakan kapan hujan dimulai
+
+      Petani yang bergantung pada hujan menanam ketika musim hujan sudah dimulai, dan awal musim yang palsu atau terlambat dapat membuat mereka kehilangan panen. "Awal musim hujan" terdengar seperti hasil pengamatan, tetapi sebenarnya sebuah definisi, dan definisi yang berbeda memberikan tanggal yang berbeda untuk hujan yang sama.
+
+      **Aturan BMKG.** Badan Meteorologi, Klimatologi, dan Geofisika (BMKG) menghitung hujan per **dasarian**, periode 10 harian: tanggal 1-10, 11-20, dan 21 sampai akhir setiap bulan, sehingga ada 36 dasarian per tahun dan dasarian terakhir setiap bulan panjangnya 8 sampai 11 hari. Buletin musimnya mendefinisikan periode musim hujan sebagai "minimal tiga dasarian berturut-turut dengan CH lebih atau sama dengan 50 mm per dasarian atau total ketiganya lebih atau sama dengan 150 mm (syarat curah hujan dasarian pertama harus lebih besar atau sama dengan 50 mm per dasarian)" (tiga kali 50 mm adalah 150 mm, sehingga syarat kedua mencakup syarat pertama), dan awal musimnya sebagai dasarian pertama periode tersebut ([BMKG Stasiun Klimatologi Bali, 2025](https://staklim-bali.bmkg.go.id/wp-content/uploads/2025/10/pmh-2025-2026_compressed.pdf); [buletin Palembang](https://staklim-sumsel.bmkg.go.id/wp-content/uploads/2023/09/Buletin-PMH-2025-2026.pdf) memberikan bentuk singkatnya). Dalam kode: sebuah dasarian memulai musim jika curah hujannya sedikitnya 50 mm dan, bersama dua dasarian sesudahnya, sedikitnya 150 mm. Bentuk lama mensyaratkan ketiganya mencapai 50 mm; [Giarno et al. (2012)](https://dx.doi.org/10.31172/jmg.v13i1.113) mengusulkan total 150 mm, yang dicari di sekitar bulan normal awal musim; bab ini mencarinya mulai 1 Agustus, sebuah adaptasi kedua. BMKG menerapkan aturan ini pada rata-rata stasiun di sebuah **Zona Musim** (ZOM), wilayah dengan musim hujan dan kemarau yang jelas, bukan pada sel grid; menerapkannya pada setiap sel 0.1 derajat, seperti yang dilakukan bab ini, adalah sebuah adaptasi. Aturan ini berlaku nasional, sehingga juga menjadi dasar informasi musim di NTT: Giarno et al. menguji kedua bentuk pada data hujan Kupang dan mendapati bahwa kriteria baru (total 150 mm) "dapat menunjukkan apa yang tidak bisa ditunjukkan oleh kriteria lama", yaitu awal musim yang tidak ditemukan bentuk lama, dan pada September 2026 prakiraan BMKG, yang disusun per zona musim, memperkirakan sebagian kecil wilayah NTT memasuki musim hujan pada November dan sebagian besar pada Desember, dengan El Nino sangat kuat sedang berlangsung ([Distankp NTT, 2026](https://distankp.nttprov.go.id/prediksi-curah-hujan-ntt-oktober-desember-2026/), melaporkan BMKG, ledger A50; bagian 8 menguji bagaimana El Nino menggeser awal musim).
+
+      Sel di bawah mencantumkan dasarian Februari 2016, sebuah tahun kabisat, dan panjang dasarian sepanjang satu tahun, memakai `pgca.onset.dasarian_intervals()`, yang dipakai kode bab ini di seluruh bagian.
+  - n: 6
+    en: a7aaa5f94189
+    id: |
+      **Aturan kumulatif.** [Naylor et al. (2007)](https://doi.org/10.1073/pnas.0701825104) menentukan awal musim di Jawa dan Bali sebagai jumlah hari setelah 1 Agustus sampai curah hujan terakumulasi mencapai 200 mm, "the amount of moisture needed for crop establishment" untuk padi, dan memulai dari 1 Agustus karena Agustus biasanya bulan terkering di seluruh Nusantara. Aturan mereka dibuat untuk padi di Jawa dan Bali, sehingga memakai 200 mm mereka di NTT adalah sebuah pilihan, yang diambil agar kedua aturan dapat dibandingkan dengan nilai yang dikutip, bukan nilai yang disesuaikan.
+
+      GRASS memiliki sepasang tool untuk aturan jenis kedua: `t.rast.accumulate` menjumlahkan deret waktu dari tanggal mulai dan kembali ke nol setelah setiap **siklus**, periode tetap seperti 12 bulan (bagian 5), dan `t.rast.accdetect` melaporkan kapan jumlah kumulatif memasuki sebuah rentang. Aturan BMKG memerlukan dasarian lebih dulu, yang dibangun bagian 3 dengan `t.rast.aggregate.ds`.
+
+      Tidak satu pun aturan memeriksa **awal musim palsu** (*false start*), periode kering tidak lama setelah awal musim yang mematikan tanaman yang baru disemai; bagian 7 mengukur seberapa sering hal itu terjadi. Dan keduanya membaca presipitasi AgERA5, yang berasal dari reanalisis ERA5: galat presipitasi terbesar ERA5 ada di wilayah tropis dan ERA5 "cannot model the highest observed precipitation totals" ([Lavers et al., 2022](https://doi.org/10.1002/qj.4351)). Tanggal-tanggal di bawah adalah tanggal di AgERA5, bukan di penakar hujan.
+  - n: 7
+    en: e1eceb508133
+    id: |
+      ## 2. Memasukkan presipitasi
+
+      Fungsi bantu Bab 3 mengerjakan semuanya: `agera5.stage_year()` memotong satu tahun AOI dari arsip lokal (atau menumpuk unduhan CDS) menjadi satu berkas NetCDF kecil per tahun, dan melewati tahun yang sudah disiapkan. Ke-47 tahun disiapkan, karena bagian 4 sampai 8 membaca setiap musim. GRASS mengimpor tahun-tahun di `GRASS_YEARS`.
+
+      **Sel lambat** pada eksekusi pertama tanpa arsip (47 unduhan).
+  - n: 8
+    en: 2de195c74291
+    id: |
+      **Impor, ganti nama, beri label, daftarkan.** Tiga langkah yang sama dengan Bab 3, bagian 5, untuk satu variabel: `r.in.gdal` mengimpor satu tahun sebagai satu peta per band (`-r` membatasi impor ke region saat ini, `-k` mempertahankan nomor band dalam nama; impor multi-band juga mencatat imagery group, yang dihapus sel ini), `g.rename` memberi setiap band tanggalnya, `Info` mengatur semantic label dan satuan (satuan paling akhir, sehingga peta yang bersatuan adalah peta yang selesai), dan `pgca.tgis.register_daily()` mendaftarkan setiap peta untuk harinya. Satu tahun dianggap selesai jika peta terakhirnya sudah bersatuan, sehingga sel ini aman dijalankan ulang.
+  - n: 9
+    en: "894223605818"
+    id: |
+      **Lihat dulu sebelum lanjut.** Satu hari di musim kemarau dan satu di musim hujan, dibaca kembali dari GRASS dengan satu skala warna dalam mm per hari. Seharusnya hari musim kemarau mendekati 0 hampir di mana-mana dan hari musim hujan memiliki hujan di sebagian besar pulau, dengan laut kosong pada keduanya. Nilai negatif, atau satu panel penuh dengan satu nilai, berarti impor atau penamaan band-ke-tanggal keliru; hari basah yang tampak kering menunjuk pada tanggal yang bergeser.
+  - n: 10
+    en: 48e370ff07fd
+    id: |
+      **Rekaman lengkap di numpy.** Bagian 4 sampai 8 memerlukan setiap hari selama 47 tahun. Membaca 17 000 peta dari GRASS satu per satu lambat (Bab 3, bagian 8), sehingga sel ini membaca berkas yang sudah disiapkan, yang berisi angka yang sama: sel ini memeriksa satu hari terhadap peta GRASS lebih dulu. Mask daratan dan mask NTT berasal dari Bab 6: `land` adalah tempat AgERA5 bernilai, `NTT` adalah sel daratan di dalam kabupaten/kota NTT (`districts_r` dari Bab 6, bagian 1).
+  - n: 11
+    en: 93ef7b676f65
+    id: |
+      **Lihat dulu sebelum lanjut.** Iklim dalam rekaman, dalam dua gambar: rata-rata curah hujan tahunan per sel selama 1991-2020, dan rata-rata curah hujan NTT setiap bulan kalender selama tahun-tahun yang sama. Seharusnya terlihat musim kemarau di sekitar pertengahan tahun dan musim hujan di sekitar pergantian tahun; bentuk itulah alasan musim di bab ini berlangsung dari 1 Agustus sampai 31 Juli. Bulan yang mendekati nol di musim hujan, atau peta dengan hujan di laut, berarti baris atau variabel yang dibaca salah.
+  - n: 12
+    en: 8d7c6c0fda84
+    id: |
+      Saat diuji, bulan-bulan terkering 1991-2020 dalam rata-rata NTT adalah Agustus (12 mm), September (18 mm), dan Juli (22 mm), dan yang terbasah Januari (284 mm), Februari (269 mm), dan Desember (256 mm): musim kemarau panjang di pertengahan tahun dan musim hujan di sekitar pergantian tahun.
+  - n: 13
+    en: e5bd1c6e5207
+    id: |
+      ## 3. Total dasarian
+
+      `t.rast.aggregate` dengan `granularity="10 days"` akan memotong deret menjadi blok tepat 10 hari, yang bergeser terhadap kalender: dari 1 Januari bloknya adalah 1-10, 11-20, dan 21-30, tanggal 31 memulai blok yang berlanjut ke Februari, dan pergeserannya bertambah setiap bulan. Dasarian mengikuti kalender, sehingga sel ini memberikan intervalnya kepada GRASS secara eksplisit. Sel ini membangun **dataset sampling** (singkatnya sampler): satu peta kecil per dasarian (konstanta 1, dibuat dengan `r.mapcalc`), didaftarkan dengan awal dan akhir dasariannya. [`t.rast.aggregate.ds`](https://grass.osgeo.org/grass-stable/manuals/t.rast.aggregate.ds.html) kemudian menjumlahkan peta harian yang tercakup di dalam setiap interval sampler (`sampling=contains`).
+
+      Peta sampler dibuat dengan `r.mapcalc` alih-alih disalin dengan `g.copy`, karena alasan khusus Windows yang dijelaskan di Pemecahan masalah. Sel pertama membangun dan mendaftarkan sampler serta mencetak berapa banyak interval dengan setiap panjang yang dimuatnya.
+  - n: 14
+    en: 58515aabb717
+    id: |
+      **Agregasi atas sampler.** Tool temporal yang dipakai di bab ini menyalin judul, deskripsi, dan semantic type masukannya ke dataset yang dibuatnya (dari kode sumber 8.5-nya, ledger C110), sehingga `precip_das` akan menggambarkan dirinya sebagai presipitasi harian. `set_labels()` memberi setiap dataset turunan judul dan deskripsinya sendiri serta mengatur satuan pada setiap peta, seperti yang dilakukan Bab 4 dan 5 untuk hasil-hasilnya.
+  - n: 15
+    en: 5975253d1346
+    id: |
+      **Total yang sama di numpy, untuk setiap tahun.** `pgca.onset.dasarian_sums()` menjumlahkan tumpukan harian atas interval yang sama untuk seluruh rekaman. Sebelum dipercaya, sel ini membandingkannya dengan total GRASS untuk setiap dasarian yang dibuat GRASS: selisih terbesar seharusnya setingkat pembulatan presisi tunggal (seperseratus milimeter atau kurang), dan sel null-nya identik.
+  - n: 16
+    en: 603d008e091c
+    id: |
+      **Lihat dulu sebelum lanjut.** Total dasarian dua musim latihan di tiga sel, satu di Timor dekat Kupang, satu di Sumba dekat Waingapu, dan satu di dataran tinggi Flores dekat Ruteng, dengan garis 50 mm aturan BMKG. `ntt_cell()` memilih sel daratan NTT yang terdekat dengan lintang dan bujur tertentu. Setiap sel seharusnya dimulai mendekati nol pada Agustus, melewati 50 mm di antara Oktober dan Januari, dan bertahan di atasnya selama berminggu-minggu di musim hujan. Deret yang tidak pernah naik, atau naik pada Juli, menunjuk pada lokasi yang salah dibaca atau kalender yang bergeser.
+  - n: 17
+    en: 16ec0c5f0bfb
+    id: |
+      **Apakah 1 Agustus awal musim yang wajar?** Sebuah musim seharusnya dimulai di musim kemarau, atau awal musim yang cepat akan terlewat. Untuk setiap sel NTT, sel ini mencari dasarian terkering dalam tahun kalender, dirata-ratakan selama 1991-2020. Jika sebagian besar sel memiliki dasarian terkering pada Agustus atau September, memulai hitungan pada 1 Agustus aman; sel yang periode terkeringnya jatuh sebelum Agustus layak mendapat awal yang berbeda.
+  - n: 18
+    en: e263600a9a2f
+    id: |
+      Saat diuji, 571 dari 603 sel NTT memiliki dasarian terkering pada Agustus (489) atau September (82), dan 32 pada Juli. Untuk ke-32 sel itu, dasarian terkeringnya adalah dasarian terakhir Juli (21-31 Juli), dan 1-10 Agustus di sana rata-rata hanya 1.6 mm selama 1991-2020 (paling tinggi 3.2 mm), jauh di bawah 50 mm yang diperlukan awal musim BMKG, sehingga 1 Agustus tetap jatuh di musim kemarau mereka. Bagian 4 menghitung seberapa sering sebuah musim dimulai tepat di dasarian pertamanya, kasus yang akan terlewat jika awal musim ditetapkan lebih lambat.
+  - n: 19
+    en: ae1c62200936
+    id: |
+      ## 4. Awal musim menurut aturan BMKG
+
+      Untuk setiap musim (1 Agustus sampai 31 Juli, 36 dasarian), `onset.bmkg_onset()` mencari dasarian pertama dengan sedikitnya 50 mm yang totalnya bersama dua dasarian berikutnya mencapai 150 mm. Musim yang dimulai di dua dasarian terakhirnya mungkin memerlukan dasarian pertama musim berikutnya, sehingga sel ini memberikan dua dasarian tambahan. Tidak adanya dasarian yang memenuhi syarat berarti tidak ada awal musim pada musim itu: disimpan sebagai -1 dan dihitung, tidak disembunyikan. Tanggal awal musim adalah hari pertama dasarian itu, dan bab ini mengukurnya dalam hari setelah 1 Agustus, yang berlanjut melewati tahun baru tanpa putus (hari ke-153 adalah 1 Januari).
+
+      Aturannya ada di `src/pgca/onset.py` (`bmkg_onset()`), dengan uji di `tests/test_onset.py`. Intinya tiga baris pada tumpukan total dasarian `d`, dengan `a`, `b`, dan `c` adalah setiap dasarian dan dua dasarian sesudahnya:
+
+      ```python
+      a, b, c = d[:-2], d[1:-1], d[2:]
+      ok = (a >= 50) & (a + b + c >= 150)  # bulletin form
+      ok = (a >= 50) & (b >= 50) & (c >= 50)  # older strict form
+      ```
+
+      dan awal musim adalah dasarian pertama tempat `ok` bernilai benar (baris kedua adalah bentuk buletin, baris ketiga bentuk ketat yang lama). Sel ini menjalankan kedua bentuk untuk setiap sel NTT dan setiap musim dalam rekaman. Sebuah **sel-musim** adalah satu sel dalam satu musim: 603 sel NTT kali 30 musim periode acuan menghasilkan 18 090. Musim tanpa awal musim dihitung lebih lambat daripada musim mana pun yang memilikinya saat median diambil, karena hujan tidak dimulai sebelum musim itu berakhir.
+  - n: 20
+    en: f4cd86333548
+    id: |
+      Saat diuji, aturan buletin menemukan awal musim pada semua sel-musim NTT 1991-2020 kecuali 1.1%, dengan median awal musim 21 November; aturan ketat yang lama membiarkan 11.3% tanpa awal musim dan menggeser median ke 1 Desember, dan kedua bentuk menempatkan awal musim di dasarian yang berbeda pada 42.4% sel-musim. Pilihan kata dalam sebuah buletin bukanlah detail kecil. Hanya 9 sel-musim yang dimulai di dasarian pertama, 1-10 Agustus, sehingga awal hitungan 1 Agustus hampir tidak memotong apa pun.
+  - n: 21
+    en: 3c3b765a1c1c
+    id: |
+      **Aturan yang sama di GRASS, untuk satu musim.** Sebagai pemeriksaan bahwa aturan numpy menyatakan hal yang sama dengan buletin, sel ini menuliskannya sekali sebagai satu ekspresi `r.mapcalc` pada 38 peta dasarian musim latihan pertama (36 ditambah 2 dari musim berikutnya). Ekspresinya berupa rantai `if()`: awal musim adalah dasarian 0 jika dasarian 0 memenuhi syarat, jika tidak 1 jika dasarian 1 memenuhi syarat, dan seterusnya; `null()` jika tidak ada yang memenuhi. Jadi peta itu menyimpan indeks dasarian (0 = 1-10 Agustus), bukan hari. Peta itu dibandingkan dengan hasil numpy sel demi sel.
+  - n: 22
+    en: 3e54108667d0
+    id: |
+      **Lihat dulu sebelum lanjut.** Awal musim BMKG untuk kedua musim latihan dan median selama 1991-2020, dalam hari setelah 1 Agustus, dengan satu skala warna (hari ke-92 adalah 1 November, hari ke-122 adalah 1 Desember, hari ke-153 adalah 1 Januari). Polanya seharusnya mengikuti peta curah hujan tahunan di bagian 2, dengan awal musim lebih lambat di tempat peta itu lebih kering, dan sel NTT tanpa awal musim tampil kosong. Peta yang seragam, atau awal musim pada Agustus di seluruh pulau, menunjuk pada kesalahan dalam aturan atau awal hitungan musim.
+  - n: 23
+    en: ff99c2abf088
+    id: |
+      Saat diuji, musim 2015-16 (sebuah musim El Nino, bagian 8) dimulai sekitar 40 hari lebih lambat daripada 2016-17 pada rata-rata sel NTT yang memiliki awal musim (hari ke-143 dibandingkan hari ke-103). Pada peta median, yang berkisar dari hari ke-81 (21 Oktober) sampai hari ke-218 (awal Maret, beberapa sel pesisir di pantai selatan Flores), awal musim datang paling cepat di Flores bagian barat dan pedalaman Timor, di antara wilayah yang lebih basah pada peta tahunan, dan paling lambat di pulau-pulau kecil di selatan dan di sepanjang pesisir, di antara wilayah yang lebih kering. Kecocokannya dengan peta tahunan bersifat kasar, tidak sel demi sel.
+  - n: 24
+    en: 6e44f79bfb2e
+    id: |
+      ## 5. Curah hujan kumulatif dengan `t.rast.accumulate`
+
+      [`t.rast.accumulate`](https://grass.osgeo.org/grass-stable/manuals/t.rast.accumulate.html) menelusuri dataset satu langkah `granularity` pada satu waktu dari `start`, menambahkan nilai setiap langkah ke jumlah kumulatif, menulis satu peta per langkah, dan kembali ke nol setiap `cycle`. Metodenya berasal dari [`r.series.accumulate`](https://grass.osgeo.org/grass-stable/manuals/r.series.accumulate.html), yang dibuat untuk *degree days*; `method="mean"` menambahkan rata-rata peta pada setiap langkah, yang dengan satu peta harian per langkah 1 hari adalah hujan hari itu. Jadi keluarannya adalah jumlah kumulatif hujan sejak 1 Agustus, yang dimulai ulang setiap 12 bulan.
+
+      Dua detail yang sering menjebak (ledger C110):
+
+      - `limits` wajib diisi walaupun `method="mean"` tidak memakainya; pygrass menginginkannya sebagai tuple, `(0, 1)`.
+      - Hari tanpa peta masukan tidak mendapat peta keluaran; hari berikutnya melanjutkan dari total terakhir.
+
+      Sel ini menjalankan kedua musim latihan dalam satu panggilan; musim kedua dimulai ketika siklus 12 bulan dimulai ulang pada 1 Agustus.
+
+      **Sel lambat:** GRASS menjalankan satu `r.series.accumulate` per hari, sehingga ada 731 eksekusi di sini; saat diuji, 309 detik.
+  - n: 25
+    en: b72ab68b53a1
+    id: |
+      **Pemeriksaan terhadap numpy.** Jumlah kumulatif di numpy cukup satu baris (`np.cumsum` atas hari-hari dalam musim). Sel ini membandingkan GRASS dan numpy pada hari pertama dan terakhir setiap musim serta pada 31 Desember. Selisih sepersekian milimeter setelah satu musim adalah pembulatan: pemeriksaan numpy menjumlahkan nilai presisi tunggal, sedangkan GRASS menjumlahkan dalam presisi ganda.
+  - n: 26
+    en: 540ccedea7f5
+    id: |
+      **Lihat dulu sebelum lanjut.** Jumlah kumulatif di ketiga sel bagian 3 sepanjang kedua musim latihan, dengan ambang 200 mm aturan kumulatif. Kurvanya adalah total numpy, yang baru saja diperiksa terhadap GRASS oleh sel di atas; kedua peta di bawah dibaca dari GRASS. Setiap kurva seharusnya naik perlahan selama bulan-bulan kering, curam di musim hujan, dan turun ke nol pada 1 Agustus saat siklus dimulai ulang. Hari setiap kurva melewati 200 mm adalah awal musim sel itu menurut aturan kumulatif; bagian 6 menemukannya dengan GRASS.
+  - n: 27
+    en: c1ced8966451
+    id: |
+      ## 6. Awal musim dengan `t.rast.accdetect`
+
+      [`t.rast.accdetect`](https://grass.osgeo.org/grass-stable/manuals/t.rast.accdetect.html) membaca sebuah akumulasi dan menulis dua dataset untuk siklus yang sama:
+
+      - **occurrence**: untuk setiap hari dan sel tempat jumlah kumulatif berada di dalam `range`, jumlah hari sejak siklus dimulai (1 Agustus = 0); null di tempat lain. Hari ketika tidak ada sel yang berada dalam rentang tidak menghasilkan peta sama sekali, sehingga dataset ini dimulai pada hari pertama ada sel yang memenuhi syarat;
+      - **indicator**: 1 pada hari sebuah sel memasuki rentang, 2 selama sel itu bertahan, 3 pada hari terakhir di dalam rentang sebelum keluar. Jumlah kumulatif hujan tidak pernah turun, sehingga dengan rentang ini hanya 1 dan 2 yang muncul.
+
+      Batas atas 100000 mm hanya berarti "tanpa batas atas" (tidak ada sel yang mendekatinya). Dengan `range=(200, 100000)`, occurrence berarti "hari sejak 1 Agustus, untuk setiap hari dengan total di atas 200 mm", sehingga nilai terkecilnya dalam satu musim adalah awal musim. Ujinya harus lebih besar (*strictly greater*) dari batas bawah (ledger C110), yang ditiru oleh `onset.cumulative_onset()`. Indicator ditulis untuk menunjukkan keluaran kedua tool ini; awal musim bab ini berasal dari occurrence, dan sel ini mencetak nilai indicator mana yang muncul.
+
+      **Sel lambat:** saat diuji, 407 detik untuk kedua musim.
+  - n: 28
+    en: 561cf88b632b
+    id: |
+      **Dari occurrence ke satu peta awal musim per musim.** Nilai occurrence terkecil dalam sebuah musim adalah awal musimnya, dan mencari nilai minimum dalam sebuah interval sekali lagi adalah agregasi atas sampler: dataset sampling kedua dengan satu interval per musim (1 Agustus sampai 1 Agustus), dan `t.rast.aggregate.ds method=minimum`. `t.rast.aggregate` dengan `granularity="12 months"` tidak akan berhasil: modul itu menyelaraskan intervalnya dengan bulan peta pertama dataset (tanggal `precip_occ` pertama yang dicetak di atas), bukan dengan 1 Agustus.
+  - n: 29
+    en: 590f7515a69e
+    id: |
+      **GRASS terhadap numpy, dan seluruh rekaman.** `onset.cumulative_onset()` menjalankan aturan yang sama di numpy (jumlah kumulatif, harus lebih besar dari 200 mm) untuk setiap musim dalam rekaman. Untuk musim latihan, sel ini membandingkannya dengan peta GRASS sel demi sel; jika keduanya sama di mana-mana, versi numpy dapat menggantikan GRASS untuk ke-46 musim.
+  - n: 30
+    en: a39fc7e2b58f
+    id: |
+      **Lihat dulu sebelum lanjut.** Awal musim GRASS untuk setiap musim latihan, kemudian selisih GRASS dikurangi numpy, yang harus 0 di setiap sel daratan (baris ringkasan mencetak minimum dan maksimumnya).
+  - n: 31
+    en: 891e308ddb0d
+    id: |
+      **Seberapa besar pengaruh ambangnya?** 200 mm dibawa dari padi di Jawa dan Bali, sehingga sel ini mengulang aturan kumulatif di numpy dengan 100, 150, dan 250 mm, lalu mencetak median awal musim 1991-2020 untuk masing-masing.
+  - n: 32
+    en: 063f526da1da
+    id: |
+      Saat diuji, awal musim GRASS sama dengan awal musim numpy di ke-1 113 sel daratan pada kedua musim latihan, sehingga versi numpy menggantikan GRASS untuk seluruh rekaman. Ambang menggeser median awal musim 1991-2020 sebesar 6 sampai 9 hari per 50 mm: 21 November pada 100 mm, 30 November pada 150 mm, 6 Desember pada 200 mm, dan 12 Desember pada 250 mm, dan tidak ada sel-musim NTT yang tanpa awal musim pada keempat ambang itu, di ke-46 musim. Nilai 200 mm yang dipakai di bawah adalah milik Naylor et al., bukan nilai yang disesuaikan dengan NTT.
+  - n: 33
+    en: f588d803d3d1
+    id: |
+      ## 7. Dua definisi dibandingkan
+
+      Agar yang dibandingkan setara, awal musim kumulatif dikonversi ke dasarian tempatnya jatuh, dan setiap sel-musim NTT 1991-2020 dimasukkan ke satu kelas: dasarian yang sama, berselisih satu, lebih cepat atau lebih lambat lebih dari itu, atau tanpa awal musim menurut salah satu atau kedua aturan.
+  - n: 34
+    en: e3a9ea2b8d04
+    id: |
+      Saat diuji, kedua aturan menempatkan awal musim di dasarian yang sama pada 33.8% sel-musim NTT, berselisih satu dasarian pada 41.2%, dan berselisih dua dasarian atau lebih pada 24.0%; aturan kumulatif lebih lambat pada 56.7%. Hanya 1.1% yang tanpa awal musim menurut salah satu atau kedua aturan. Dua ciri aturan ini mengarah pada efek yang sama: 200 mm sejak 1 Agustus adalah hujan yang lebih banyak daripada 150 mm yang dapat membuka musim BMKG, dan BMKG menetapkan awal musim pada awal jendela basahnya, sebelum 150 mm itu jatuh, sedangkan aturan kumulatif menetapkannya pada hari total itu terlampaui.
+  - n: 35
+    en: 65cc9130fe5e
+    id: |
+      **Lihat dulu sebelum lanjut.** Di mana aturan-aturan itu berbeda: median 1991-2020 dari awal musim kumulatif dikurangi awal musim BMKG per sel, dalam dasarian (positif: aturan kumulatif lebih lambat), dan median awal musim NTT pada setiap musim menurut kedua aturan. Setelah tabel di atas, sebagian besar nilainya seharusnya positif (aturan kumulatif lebih lambat); carilah di mana tandanya berbalik: sel tempat hujan ringan sebelum musim terkumpul menjadi 200 mm sebelum ada dasarian yang mencapai 50 mm akan menunjukkan aturan kumulatif lebih cepat. Gambar kedua menunjukkan apakah kedua aturan bergerak bersama dari musim ke musim.
+  - n: 36
+    en: b903c98ac11a
+    id: |
+      Saat diuji, median awal musim NTT berkisar 92 hari dari musim ke musim dengan aturan BMKG (hari ke-61 sampai 153) dan 87 hari dengan aturan kumulatif (69 sampai 156), dan kedua deret memiliki korelasi 0.87: kedua aturan tidak sepakat tentang tanggalnya, tetapi sebagian besar sepakat tentang musim mana yang dimulai lebih cepat atau lebih lambat.
+  - n: 37
+    en: 6fc968068782
+    id: |
+      **Hujan ringan.** Aturan kumulatif menambahkan setiap tetes, sehingga hari-hari dengan sedikit hujan ikut dihitung; sel ini lebih dulu mencetak berapa banyak sel-hari NTT dalam periode acuan yang memiliki sedikit hujan tetapi kurang dari 1 mm. Kemudian sel ini mengubah setiap hari di bawah 1 mm menjadi 0 dan menjalankan kedua aturan lagi. Batas 1 mm adalah pilihan bab ini, bukan koreksi terhadap data; hasilnya menunjukkan seberapa peka setiap aturan terhadap jumlah terkecil, bukan aturan mana yang benar. Sel ini membuat salinan kedua dari rekaman di memori dan menghapusnya di akhir.
+  - n: 38
+    en: 40ccbcb09f80
+    id: |
+      **Awal musim palsu.** Sebuah awal musim hanya berguna jika hujan berlanjut. Untuk setiap sel-musim NTT 1991-2020, sel ini mencari deretan hari terpanjang dengan hujan kurang dari 1 mm dalam 30 hari setelah awal musim, dan menghitung seberapa sering deretan itu mencapai 10 hari. Untuk aturan BMKG, 30 hari itu dimulai setelah tiga dasarian yang oleh aturan itu sendiri disyaratkan basah, karena jika tidak, pemeriksaan ini sebagian menguji aturan itu terhadap dirinya sendiri; untuk aturan kumulatif, 30 hari dimulai sehari setelah awal musim. Sepuluh hari adalah pertimbangan, bukan standar: cukup lama bagi tanaman yang baru disemai untuk menderita dalam periode kering yang panas. Histogram menunjukkan seluruh sebarannya, sehingga batas lain dapat dibaca darinya.
+  - n: 39
+    en: 383151c86c5d
+    id: |
+      Saat diuji, 36.3% sel-hari NTT 1991-2020 memiliki sedikit hujan tetapi kurang dari 1 mm. Mengubah hari di bawah 1 mm menjadi 0 tidak mengubah awal musim BMKG pada 97.6% sel-musim dan menunda awal musim kumulatif pada 84.2%, dengan median 2 hari (persentil ke-90: 5 hari): hujan ringan hampir tidak berpengaruh pada aturan yang berangkat dari dasarian basah, dan sedikit tetapi konsisten berpengaruh pada aturan yang menjumlahkan semuanya. Periode kering 10 hari atau lebih dalam jendela 30 hari terjadi setelah 0.6% awal musim BMKG dan 0.9% awal musim kumulatif, sehingga di AgERA5 jeda seperti itu setelah kedua jenis awal musim jarang terjadi di NTT. Apakah hal itu berlaku di satu lahan pertanian berada di luar apa yang dapat dikatakan reanalisis 0.1 derajat (bagian 1).
+  - n: 40
+    en: c49be9e1076a
+    id: |
+      ## 8. Apakah hujan dimulai lebih lambat pada musim El Nino?
+
+      [Naylor et al. (2007)](https://doi.org/10.1073/pnas.0701825104) menyatakan bahwa "El Niño events typically lead to delayed rainfall" di wilayah-wilayah utama penghasil padi di Indonesia. Itulah klaim yang diuji di sini untuk NTT, dengan tiga kelompok musim yang diambil dari Relative Oceanic Nino Index NOAA ([RONI](https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso/roni/), Bab 6): sebuah musim adalah musim El Nino jika September-November tahun pertamanya termasuk dalam sebuah episode El Nino (RONI pada atau di atas +0.5 C selama sedikitnya lima musim yang tumpang tindih, Bab 6, bagian 2), musim La Nina jika termasuk dalam sebuah episode La Nina (aturan yang sama pada atau di bawah -0.5 C), dan netral jika tidak keduanya. September-November dipakai karena jatuh sebelum atau pada saat awal musim; musim yang diklasifikasikan menurut bulan-bulan sesudahnya akan mencampuradukkan sebab dan akibat.
+
+      **Satuannya adalah musim**, bukan sel: 603 sel NTT dalam satu musim berkorelasi kuat (monsun yang sama, keadaan ENSO yang sama), sehingga menghitung sel akan melebih-lebihkan bukti. Setiap musim mendapat satu angka, median NTT dari anomali awal musim, dalam hari, terhadap median 1991-2020 setiap sel (tanpa awal musim berperingkat paling akhir). Selisih antara median El Nino dan median musim lainnya diuji dengan **uji permutasi**: acak label kelompok berkali-kali dan hitung seberapa sering selisih yang sedikitnya sama besar, ke arah mana pun (dua sisi), muncul secara kebetulan. Seperti perbandingan Bab 6 dengan jendela yang sama panjang, uji ini membangun sebaran kebetulan dari data itu sendiri. Uji ini mengasumsikan bahwa musim-musim dapat dipertukarkan, yang akan dilanggar oleh tren awal musim selama 1979-2024. Pengacakannya acak, sehingga nilai p sendiri sedikit bervariasi dari eksekusi ke eksekusi; tabel mengulang setiap uji dengan seed acak kedua untuk menunjukkan seberapa besar variasinya.
+  - n: 41
+    en: 9f8a23c91850
+    id: |
+      **Ujinya.** Untuk setiap musim dan aturan, sel berikut mengambil awal musim setiap sel NTT dikurangi median 1991-2020 sel itu dan meringkas musim tersebut dengan median atas sel-selnya. Kemudian sel ini membandingkan musim El Nino dengan semua musim lainnya, dan dengan musim netral saja, karena musim La Nina di antara "lainnya" akan memperbesar kontras apa pun.
+  - n: 42
+    en: e73b52077bf3
+    id: |
+      **Lihat dulu sebelum lanjut.** Setiap musim sebagai satu titik, menurut kelompok dan aturan, dengan median setiap kelompok sebagai batang. Uji di atas membandingkan median; plot ini menunjukkan apakah musim El Nino berada lebih lambat sebagai satu kelompok, atau apakah satu atau dua musim ekstrem yang menyebabkan selisih itu. Dengan sekitar 15 musim per kelompok, satu musim saja dapat menggeser median beberapa hari, jadi bacalah titik-titiknya, tidak hanya nilai p.
+  - n: 43
+    en: f97c35093057
+    id: |
+      **Apakah pengelompokannya berpengaruh?** Pengelompokan utama menanyakan apakah Oktober, bagian tengah September-November, berada di dalam sebuah episode El Nino. Alternatifnya menghitung sebuah musim sebagai El Nino jika ada satu bulan saja dari Agustus sampai Januari yang berada di dalam sebuah episode, yang juga memasukkan episode yang dimulai antara November dan Januari, pada atau setelah awal musim yang biasa (sel ini mencetak kapan episode setiap musim yang berpindah kelompok dimulai). Ini uji sebab yang lebih buruk, tetapi hasil yang tetap konsisten pada kedua cara pengelompokan kecil kemungkinannya hanya artefak dari tempat garis ditarik. Sel ini mengulang uji aturan BMKG dengan pengelompokan itu.
+  - n: 44
+    en: 9f53a930f01c
+    id: |
+      Saat diuji, 15 musim El Nino dimulai lebih lambat daripada 31 musim lainnya dengan median 15 hari menurut aturan BMKG (p = 0.014 dengan kedua seed) dan 19.5 hari menurut aturan kumulatif (p = 0.0006; 0.0003 dengan seed kedua), dan hasil BMKG bertahan dengan pengelompokan Agustus-Januari (+20 hari, p = 0.003). Terhadap 15 musim netral saja, selisihnya menyusut menjadi 10 hari dengan aturan BMKG (p sekitar 0.45) dan 12.5 hari dengan aturan kumulatif (p sekitar 0.006). Karena itu sebagian kontras pertama berasal dari musim La Nina, yang dimulai lebih cepat (median -10 dan -15 hari), bukan dari El Nino saja. Selisih BMKG merupakan kelipatan sekitar 5 hari, karena awal musim BMKG hanya dapat jatuh pada hari pertama sebuah dasarian dan median atas 30 musim periode acuan dapat jatuh tepat di tengah antara dua tanggal seperti itu.
+
+      Jadi untuk rekaman ini: awal musim pada musim El Nino lebih lambat daripada musim lainnya, sejalan dengan yang dinyatakan Naylor et al. untuk wilayah-wilayah utama penghasil padi di Indonesia. Terhadap musim netral saja, penundaannya sekitar sepuluh hari; dengan aturan kumulatif nilai p sekitar 0.006, yang tetap di bawah 0.05 bahkan setelah dikalikan dengan lima uji di bagian ini (koreksi Bonferroni), sedangkan dengan aturan BMKG penundaannya tidak dapat dibedakan dari kebetulan. Tiga batasan tetap ada: 15 musim El Nino adalah sampel yang kecil; tanggal-tanggalnya adalah tanggal AgERA5, sebuah produk reanalisis, bukan tanggal penakar hujan (bagian 1); dan aturan BMKG diterapkan per sel, bukan per zona musim. Uji seperti ini dapat mendukung atau gagal mendukung sebuah klaim yang diterbitkan untuk data ini; uji ini tidak dapat menunjukkan sebuah mekanisme.
+  - n: 45
+    en: 83222b726463
+    id: |
+      ## 9. Checkpoint
+
+      Sel ini memeriksa apa yang dibangun bab ini: dataset-dataset dan jumlahnya, bahwa versi GRASS dan numpy sepakat di mana pun keduanya ada, dan bahwa setiap awal musim berada di dalam musimnya. Sel ini memakai hasil dari setiap bagian, jadi setelah kernel dimulai ulang, jalankan bagian 2 sampai 8 lebih dulu (langkah GRASS yang sudah selesai dilewati).
+  - n: 46
+    en: b96e9643fd6e
+    id: |
+      ## Ringkasan
+
+      Yang kini sudah ada:
+
+      - Mapset `ch07`: presipitasi harian `precip_YYYYMMDD` untuk `GRASS_YEARS` di dataset `precip`; sampler dasarian `dasarian` dan totalnya `precip_das`; jumlah kumulatif `precip_acc`, dataset occurrence dan indicator `precip_occ` dan `precip_ind`, sampler musim `season`, dan peta awal musim `onset_cum` untuk musim latihan; `onset_bmkg_<season>` dari pemeriksaan `r.mapcalc`.
+      - Di `paths.staged`: satu berkas presipitasi per tahun, 1979-2025, untuk area kajian.
+      - Di `src/pgca`: `onset.py` (dasarian, kedua aturan, periode kering, uji permutasi), dengan uji di `tests/test_onset.py`.
+
+      Yang kini dapat Anda lakukan: membangun periode kalender yang tidak memiliki granularitas di GRASS, mengakumulasi dan mendeteksi ambang dengan temporal framework serta memeriksa hasilnya, mengubah aturan lembaga menjadi kode dan menyatakan di mana aturan itu diadaptasi, dan menguji klaim yang diterbitkan dengan satuan bukti yang tepat.
+
+      Ini adalah bab terakhir dalam seri ini. Pola yang sama, aturan yang ditulis sebagai kode, diperiksa di GRASS dan numpy, dan diuji terhadap rekaman dengan musim sebagai satuannya, dapat dipakai untuk awal musim dan indeks lainnya.
+
+      **Sengaja tidak dibahas.** Neraca air (hujan dikurangi ETrs dari Bab 4) dapat diakumulasi dengan cara yang sama, karena `method="mean"` mempertahankan nilai negatif, tetapi awal musim alaminya adalah tanggal ketika neraca kumulatif berhenti turun, sebuah minimum yang tidak dapat ditemukan `t.rast.accdetect`. Neraca air memerlukan aturannya sendiri.
+  - n: 47
+    en: 05b4d8a9ed43
+    id: |
+      ## Pemecahan masalah
+
+      | Gejala | Penyebab | Solusi |
+      |---|---|---|
+      | `TypeError: The Parameter <limits> require multiple inputs` | pygrass menginginkan `limits` (dan `range`) sebagai tuple | `limits=(0, 1)`, bukan `"0,1"` |
+      | `t.rast.accumulate` atau `t.rast.accdetect` tampak macet, tanpa pesan | ada siklus tanpa peta dalam masukan: skrip 8.5 lalu tidak pernah berpindah ke siklus berikutnya (ledger C110, dari kode sumber; tidak terlihat dalam eksekusi) | pertahankan `start`/`stop` di dalam dataset `precip`; bagian 5 memastikannya dengan assert |
+      | `g.copy` menyatakan "Unable to copy", atau `r.mapcalc` berhenti dengan kode keluar 3221226505 | peta dibuat oleh `g.copy` dan berupa berkas read-only pada build Windows ini (ledger C111); `t.rast.aggregate.ds` juga memakai `g.copy` ketika sebuah interval berisi tepat satu peta masukan | buat peta seperti itu dengan `r.mapcalc`; untuk mulai lagi, hapus folder mapset bab ini |
+      | `ValueError: ... is not in list` di bagian 3 atau 4 | rekaman numpy tidak mencakup musim tersebut | jalankan bagian 2 lagi; musim berakhir pada Juli 2025 |
+      | `AssertionError: re-run section 2` | impor yang terhenti | jalankan bagian 2 lagi; tahun-tahun yang sudah selesai dilewati |
+      | Peta awal musim kosong di sebagian sel | tidak ada awal musim pada musim itu menurut aturan itu | wajar pada musim kering; dihitung di bagian 4 dan 6 |
+
+      ## Referensi
+
+      - BMKG Stasiun Klimatologi Bali (2025). Buletin Prediksi Musim Hujan 2025-2026 Provinsi Bali. <https://staklim-bali.bmkg.go.id/wp-content/uploads/2025/10/pmh-2025-2026_compressed.pdf>
+      - BMKG Stasiun Klimatologi Sumatera Selatan (2025). Buletin Prediksi Musim Hujan 2025/2026. <https://staklim-sumsel.bmkg.go.id/wp-content/uploads/2023/09/Buletin-PMH-2025-2026.pdf>
+      - Dinas Pertanian dan Ketahanan Pangan Provinsi NTT (2026). BMKG Prediksi Curah Hujan NTT Meningkat Bertahap hingga Desember 2026 (23 September 2026; melaporkan Buletin Klimatologi NTT BMKG edisi September 2026 dan prakiraan awal musim BMKG tanggal 22 September 2026). <https://distankp.nttprov.go.id/prediksi-curah-hujan-ntt-oktober-desember-2026/>
+      - Giarno, Dupe, Z. L. dan Mustofa, M. A. (2012). Kajian awal musim hujan dan awal musim kemarau di Indonesia. Jurnal Meteorologi dan Geofisika 13(1). <https://dx.doi.org/10.31172/jmg.v13i1.113>
+      - Naylor, R. L., Battisti, D. S., Vimont, D. J., Falcon, W. P. dan Burke, M. B. (2007). Assessing risks of climate variability and climate change for Indonesian rice agriculture. PNAS 104(19), 7752-7757. <https://doi.org/10.1073/pnas.0701825104>
+      - Lavers, D. A., Simmons, A., Vamborg, F. dan Rodwell, M. J. (2022). An evaluation of ERA5 precipitation for climate monitoring. Quarterly Journal of the Royal Meteorological Society 148, 3152-3165. <https://doi.org/10.1002/qj.4351>
+      - NOAA Climate Prediction Center. Relative Oceanic Nino Index: <https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso/roni/>
+      - GRASS Development Team. Halaman manual: [t.rast.accumulate](https://grass.osgeo.org/grass-stable/manuals/t.rast.accumulate.html), [t.rast.accdetect](https://grass.osgeo.org/grass-stable/manuals/t.rast.accdetect.html), [r.series.accumulate](https://grass.osgeo.org/grass-stable/manuals/r.series.accumulate.html), [t.rast.aggregate.ds](https://grass.osgeo.org/grass-stable/manuals/t.rast.aggregate.ds.html), [t.rast.aggregate](https://grass.osgeo.org/grass-stable/manuals/t.rast.aggregate.html), [r.mapcalc](https://grass.osgeo.org/grass-stable/manuals/r.mapcalc.html)

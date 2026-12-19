@@ -1,0 +1,24 @@
+# Rendered website and Quarto cache: the workflow renders and publishes the site, nothing rendered is committed
+_site/
+.quarto/
+**/*.quarto_ipynb
+
+# Data never goes in the repository: downloads, GRASS databases and outputs live outside it (config.yml)
+data/
+grassdata/
+*.nc
+*.zip
+
+# Python and Jupyter
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.venv/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

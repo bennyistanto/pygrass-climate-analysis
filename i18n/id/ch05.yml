@@ -1,0 +1,301 @@
+# Bab 5, edisi Bahasa Indonesia. Build: python tools/build_id.py 5
+# `en` is the sha1[:12] of the English markdown cell; the build stops when it no longer matches.
+chapter: 5
+comments:
+  "# mapset holding etrs (Chapter 4)": "# mapset yang berisi etrs (Bab 4)"
+  "# this chapter's maps": "# peta-peta bab ini"
+  "# for matplotlib maps": "# untuk peta matplotlib"
+  "# cell centres, used in section 7": "# pusat sel, dipakai di bagian 7"
+  "# land cells, used in every later section": "# sel daratan, dipakai di setiap bagian berikutnya"
+  "# probability 1 - P, with the paper's rank i = n + 1 - rank": "# probabilitas 1 - P, dengan peringkat makalah i = n + 1 - rank"
+  "# (years, rows, cols), reused in section 7": "# (tahun, baris, kolom), dipakai ulang di bagian 7"
+  "# inputs changed: rewrite every map": "# masukan berubah: tulis ulang setiap peta"
+  "# dimensionless; set last to mark the map as finished": "# tak berdimensi; diatur paling akhir untuk menandai peta sudah selesai"
+  "# probability 1 - P per (year, month), used in sections 6-7": "# probabilitas 1 - P per (tahun, bulan), dipakai di bagian 6-7"
+  "# semantic type: metadata only (ledger C75); none of min, max, sum, mean fits a standardized index": "# semantic type: hanya metadata (ledger C75); tidak satu pun dari min, max, sum, mean cocok untuk indeks terstandar"
+  "# integer null, see above": "# null integer, lihat di atas"
+cells:
+  - n: 0
+    en: dd9c19f083bc
+    id: |
+      Seri tutorial: **Analisis kekeringan dan musim hujan dengan GRASS dan Python**
+
+      # Bab 5: Evaporative Demand Drought Index
+  - n: 1
+    en: 228540753b94
+    id: |
+      **Sekilas**
+
+      - **Yang akan Anda bangun:** EDDI bulanan pada skala waktu 1, 3, 6, dan 12 bulan untuk setiap bulan 1979-2025 yang memiliki jendela penuh, diperingkat terhadap periode acuan 1991-2020, sebagai empat deret waktu GRASS; kategori kering dan basah; serta pemeriksaan terhadap implementasi Python yang independen.
+      - **Rekaman:** EDDI membutuhkan klimatologi, sehingga bab ini selalu memakai seluruh rekaman `etrs` dari Bab 4.
+      - **Yang Anda perlukan:** Bab 4 yang dijalankan dengan `run_full: true` (dataset `etrs` di mapset `ch04`, 1979-2025). Pemeriksaan di bagian 7 juga memakai keluaran repositori `eddi` jika ada di disk Anda; tanpanya, satu sel itu dilewati.
+      - **Waktu dan ruang disk:** saat diuji di Windows 11 dengan 8 dari 80 CPU logis terpakai, 402 detik seluruhnya, termasuk gambar pratinjau: total bulanan 100 detik, menulis dan mendaftarkan 2 238 peta EDDI 216 detik, checkpoint 54 detik. Mapset `ch05` kemudian berisi 36 780 berkas, 18 MB. Eksekusi kedua melewati pekerjaan yang sudah selesai.
+      - **Bahasa:** teks diterjemahkan dari edisi bahasa Inggris; kode, keluaran sel, dan label gambar tetap dalam bahasa Inggris (lihat Bab 1). Kutipan dari sumber dibiarkan dalam bahasa aslinya.
+  - n: 2
+    en: 1da1ac5cda95
+    id: |
+      **Tujuan pembelajaran.** Setelah bab ini Anda dapat:
+
+      1. Mengagregasi deret waktu harian menjadi total bulanan dan membangun jendela beberapa bulan.
+      2. Memeringkat setiap jendela terhadap jendela kalender yang sama dalam periode acuan, di r.mapcalc dan melalui jembatan numpy, dan menunjukkan bahwa keduanya sama.
+      3. Mengubah peringkat menjadi probabilitas dan nilai terstandar, dan menyatakan asumsi di setiap langkah.
+      4. Memetakan kategori kekeringan dan mengikuti satu kejadian melalui empat skala waktu.
+      5. Melakukan pemeriksaan silang terhadap implementasi independen dan menyatakan apa yang dibuktikan dan tidak dibuktikan oleh kesesuaiannya.
+  - n: 3
+    en: d1c04467cd28
+    id: |
+      ## Persiapan
+
+      Kernel dimulai di mapset baru, `ch05`, dan membaca `etrs` dari `ch04` melalui search path. Seperti di Bab 4:
+
+      - `GRASS_OVERWRITE=0` membatalkan bawaan `grass.jupyter` yang mengizinkan overwrite untuk segalanya;
+      - `g.mapsets operation=add` menaruh `ch04` di search path;
+      - `g.gisenv set=NPROCS=1` memberi setiap tool GRASS satu thread kecuali sebuah panggilan meminta lebih; `N_PARALLEL` adalah jumlah proses GRASS yang berjalan secara bersamaan.
+
+      `pg.start` juga mengatur region ke area dengan resolusi 0.1 derajat; tidak ada yang mengubahnya di sini. `BASELINE` berasal dari `config.yml` (`baseline: [1991, 2020]`), periode acuan 30 tahun yang diminta WMO untuk diadopsi negara-negara ([WMO](https://wmo.int/media/news/updated-30-year-reference-period-reflects-changing-climate)). EDDI operasional NOAA justru memeringkat terhadap seluruh rekamannya; bagian 7 menunjukkan apa yang diubah oleh pilihan itu.
+  - n: 4
+    en: 6981df5d41f7
+    id: |
+      ## 1. Apa yang diukur EDDI
+
+      Evaporative Demand Drought Index mengajukan satu pertanyaan per tempat dan bulan: seberapa tidak lazim kebutuhan atmosfer akan air selama beberapa bulan terakhir? Makalah-makalah EDDI menyebut kebutuhan itu E0; dalam seri ini, E0 adalah ETrs dari Bab 4, tanaman acuan tinggi ASCE, seperti pada EDDI NOAA. Prosedurnya, sebagaimana dijelaskan dalam EDDI User Guide ([hlm. 15](https://psl.noaa.gov/eddi/pdf/EDDI_UserGuide_v1.0.pdf)): hitung evapotranspirasi acuan harian "and aggregate it over the selected time window", lalu tempatkan total itu dalam klimatologi tempat itu sendiri "using rank-based non-parametric probabilities". EDDI positif berarti kebutuhan lebih tinggi daripada biasanya, yang memperparah kekeringan di tempat yang kekurangan air; negatif berarti lebih rendah. EDDI tidak mengukur kondisi di lapangan (hujan, kelembapan tanah, atau tanaman); EDDI menggambarkan sisi atmosfer dari kekeringan.
+
+      Kegunaannya adalah sebagai sinyal dini: Hobbins et al. ([2016](https://doi.org/10.1175/JHM-D-15-0121.1)) mendapati EDDI "in some hydroclimates offering early warning relative to current operational drought indices", terutama US Drought Monitor, karena minggu-minggu yang panas, kering, cerah, dan berangin menaikkan kebutuhan sebelum dampak kekeringan terlihat. Indeks ini **multi-skala**: metode yang sama dengan panjang jendela (skala waktu) yang berbeda menjawab pertanyaan yang berbeda, dari satu bulan kering sampai satu tahun kering.
+
+      Perbedaan EDDI bab ini dengan produk operasional NOAA ([NOAA PSL EDDI](https://psl.noaa.gov/eddi/)):
+
+      | | EDDI NOAA PSL | Bab ini |
+      |---|---|---|
+      | Masukan | NLDAS-2, sekitar 12 km, Amerika Serikat | AgERA5, 0.1 derajat, NTT |
+      | Tanaman acuan | "0.5-m tall reference crop" | alfalfa tinggi, 0.50 m (ETrs, Bab 4) |
+      | Periode acuan | seluruh rekaman | 1991-2020 |
+      | Skala waktu | 1-12 minggu dan 1-12 bulan; satu "bulan EDDI" adalah 30 hari (User Guide, hlm. 22) | 1, 3, 6, dan 12 bulan kalender, pada akhir bulan |
+      | Yang diperingkat | total selama jendela | rata-rata per hari selama jendela (bagian 3) |
+  - n: 5
+    en: b000b007680b
+    id: |
+      **Metodenya** (Hobbins et al. 2016, bagian 3a, hlm. 1748-1749):
+
+      1. **Agregasikan** E0 selama jendela. Contoh mereka: EDDI 2 bulan pada 31 Januari menjumlahkan 1 Desember sampai 31 Januari.
+      2. **Peringkatkan** jendela itu di antara jendela yang sama pada setiap tahun periode acuan, $i = 1$ untuk yang terbesar, lalu ubah peringkat menjadi probabilitas dengan *plotting position* Tukey, aturan yang mengubah peringkat satu nilai di antara $n$ nilai menjadi perkiraan seberapa sering nilai seperti itu terlampaui:
+      $$P = \frac{i - 0.33}{n + 0.33}$$
+      $n$ adalah jumlah tahun yang diperingkat: panjang periode acuan untuk tahun di dalam periode acuan, "augmented by 1" (hlm. 1749) untuk tahun di luarnya, yang diperingkat di antara tahun-tahun periode acuan ditambah dirinya sendiri sehingga dapat menjadi ekstrem baru.
+      3. **Standarkan**: ubah $P$ menjadi nilai pada skala normal baku dengan aproksimasi rasional dari invers distribusi normal (pers. 4 mereka, mengikuti Vicente-Serrano et al. 2010):
+      $$EDDI = W - \frac{C_0 + C_1 W + C_2 W^2}{1 + d_1 W + d_2 W^2 + d_3 W^3}, \quad W = \sqrt{-2 \ln P}$$
+      dengan $C_0$ = 2.515517, $C_1$ = 0.802853, $C_2$ = 0.010328, $d_1$ = 1.432788, $d_2$ = 0.189269, $d_3$ = 0.001308. Untuk $P > 0.5$, pakai $1 - P$ dan balik tandanya.
+
+      EDDI bernilai 0 pada median periode acuan dan positif ketika kebutuhan lebih tinggi daripada biasanya.
+
+      **Tiga istilah, dipakai secara ketat mulai dari sini.** $P$ di atas adalah probabilitas **pelampauan** (*exceedance*): kecil ketika kebutuhan tinggi. Bab ini kebanyakan memakai komplemennya, **probabilitas** $1 - P$: proporsi tahun-tahun periode acuan dengan kebutuhan lebih rendah, tinggi ketika kebutuhan tinggi. **Persentil** adalah probabilitas itu dikali 100; kategori kekeringan (bagian 6) adalah rentang persentil. `pgca.eddi.tukey_probability()` mengembalikan probabilitas $1 - P$, dihitung tepat dari $i$ makalah itu; `pgca.eddi.inverse_normal()` kemudian memberikan EDDI.
+
+      **Asumsi di setiap langkah.** Pemeringkatan mengasumsikan bahwa tahun-tahun periode acuan sebanding: tidak ada tren yang cukup kuat untuk menjadikan tahun-tahun awal sebagai iklim yang berbeda. Posisi Tukey adalah salah satu dari beberapa aturan peringkat-ke-probabilitas (aturan Weibull $i / (n + 1)$ adalah aturan lainnya); Hobbins et al. memakainya karena cocok untuk perbandingan antarindeks kekeringan terstandar. Langkah invers normal adalah aproksimasi; dalam 0.001 < p < 0.999, selisihnya tetap dalam 4.5e-4 dari kuantil normal yang eksak (`tests/test_eddi.py`).
+
+      Rentang nilai yang dapat diambil EDDI ditentukan oleh $n$, karena peringkat paling ekstrem memberikan probabilitas paling ekstrem. Sel ini mencetaknya untuk dua kasus bab ini dan untuk klimatologi 36 tahun dalam makalah itu, yang dalam makalah tersebut bernilai sekitar +-2.09.
+  - n: 6
+    en: 99484ced284f
+    id: |
+      ## 2. Total bulanan
+
+      `t.rast.aggregate` menjumlahkan peta-peta harian setiap bulan kalender menjadi satu peta (`method=sum`; semantic type `sum` milik dataset dari Bab 4 tidak memilihkan ini untuk Anda). Modul ini menjalankan satu `r.series` per bulan, `nprocs` sekaligus. `suffix="gran"` menamai keluaran menurut bulannya (`etrs_month_1979_01`). `file_limit=40` akan membuat `r.series` membaca masukannya tanpa membuka semuanya sekaligus pada bulan yang memiliki lebih dari 40 peta; satu bulan paling banyak 31 peta, di bawah angka sekitar 50 yang gagal di Bab 2, sehingga pengaturan ini tidak pernah aktif di sini.
+
+      `r.series` melewati hari tanpa nilai, sehingga laut tetap kosong, tetapi hal yang sama terjadi pada sel daratan dengan satu hari yang hilang, yang kemudian akan mendapat total yang kurang. Pemeriksaan setelah sel ini menyingkirkan kemungkinan itu untuk satu bulan. Dua detail lagi: `t.rast.aggregate` menyalin judul dan deskripsi dataset harian, sehingga sel ini menggantinya, dan modul itu tidak mengatur satuan, sehingga sel ini menambahkan `mm`. Deskripsi mencatat periode dataset sumber; jika Bab 4 dijalankan ulang untuk periode yang berbeda, sel ini mengagregasi ulang.
+
+      `strds_here()` mencantumkan dataset di mapset ini; `tgis.n_maps()` membaca berapa peta yang ada di sebuah dataset (0 jika pendaftaran yang terhenti membiarkan hitungannya kosong).
+
+      **Sel lambat:** saat diuji, 100 detik untuk 564 bulan. Sel ini dilewati jika `etrs_month` sudah lengkap dan mutakhir.
+  - n: 7
+    en: cef8397197d4
+    id: |
+      Pemeriksaan satu bulan: Desember 2015 yang dijumlahkan dari 31 peta hariannya di numpy harus sama dengan peta bulanan, dan setiap sel daratan harus memiliki ke-31 harinya.
+  - n: 8
+    en: b69c05d74839
+    id: |
+      **Lihat dulu sebelum lanjut.** Pemeriksaan tadi mencakup satu bulan melalui angka-angkanya; sekarang lihat dua total bulanan dari musim yang berbeda pada 2015, dibaca kembali dari GRASS dengan satu skala warna dalam mm. Hasil yang benar memiliki laut kosong, total positif di setiap sel daratan, dan nilai yang berubah secara bertahap dari sel ke sel. Sel daratan yang dibiarkan kosong, atau bidang bertepi lurus yang jauh lebih rendah daripada tetangganya, berarti ada hari yang hilang pada bulan itu, dan kesalahannya akan terbawa ke setiap jendela yang dibangun darinya di bagian 3. Kedua bulan berbeda musim dan juga panjangnya (judulnya memberikan jumlah hari), jadi bandingkan totalnya dengan mengingat hal itu.
+
+      `pgca.preview` adalah fungsi bantu gambar kecil milik seri ini: `preview.maps()` membaca peta GRASS di region saat ini, menggambarnya berdampingan, dan mencetak satu baris ringkasan per peta.
+  - n: 9
+    en: 86b0e4617cc2
+    id: |
+      ## 3. Jendela
+
+      Dua istilah: **skala waktu** k adalah panjang jendela dalam bulan; **jendela** yang berakhir pada suatu bulan adalah bulan itu dan k - 1 bulan sebelumnya. EDDI memeringkat setiap jendela terhadap jendela yang sama pada tahun-tahun lain: 3 bulan sampai Desember 2015 terhadap 3 bulan sampai Desember pada setiap tahun periode acuan.
+
+      Bab ini memeringkat **rata-rata per hari** selama jendela, bukan total yang dijelaskan User Guide. Untuk jendela yang sama panjang, keduanya memberikan urutan yang sama, tetapi jendela Februari 1 bulan panjangnya 29 hari pada tahun kabisat, sehingga totalnya akan berperingkat lebih tinggi hanya karena satu hari tambahan itu; membagi dengan jumlah hari menghilangkan masalah tersebut. (NOAA menghindari masalah ini dengan cara lain, dengan "bulan" 30 hari.)
+
+      Satu jendela dibangun di r.mapcalc lebih dulu, agar Anda melihat bahwa jendela hanyalah jumlah yang dibagi dengan jumlah harinya:
+  - n: 10
+    en: 741dccb871df
+    id: |
+      Semua jendela untuk semua skala waktu di numpy, melalui **jembatan numpy**: `raster2numpy()` dan `numpy2raster()` dari pygrass, yang memindahkan peta antara GRASS dan array numpy di region saat ini. Ke-564 peta bulanan dibaca sekali ke dalam satu array, dan `pgca.eddi.window_means()` memakai jumlah kumulatif, sehingga setiap jendela hanya memerlukan dua pengurangan. Satu r.mapcalc per jendela juga bisa, tetapi saat diuji (ledger C92), 1 674 jendela untuk skala waktu 3, 6, dan 12 bulan memakan waktu 322 detik dengan cara itu.
+
+      `means[k]` (satu array per skala waktu) dipakai oleh setiap bagian berikutnya. Sel ini mencetak memori yang dipakainya: memori itu bertambah seiring luas area, dan untuk area yang jauh lebih luas, bagian 5 perlu dikerjakan per skala waktu, satu per satu.
+  - n: 11
+    en: 76abf7dc3ac8
+    id: |
+      **Lihat dulu sebelum lanjut.** `totals` kini menyimpan setiap total bulanan di memori, sehingga seluruh rekaman dapat digambar tanpa membaca peta lagi: rata-rata daratan dari total setiap bulan, dalam mm. Seharusnya terlihat siklus musiman yang berulang setiap tahun, tanpa bulan bernilai nol dan tanpa celah. Bulan yang hilang atau lompatan mendadak menunjuk pada bulan yang diagregasi dari kumpulan hari yang tidak lengkap, dan setiap jendela yang memuatnya akan mewarisi kesalahan itu. Februari berada lebih rendah sebagian karena lebih pendek; jendela menghilangkan hal itu dengan membagi dengan jumlah hari.
+  - n: 12
+    en: f79bb61dd6a5
+    id: |
+      **Lihat dulu sebelum lanjut.** Keempat skala waktu untuk rata-rata daratan yang sama, 2013-2017, sebagai rata-rata per hari selama jendela yang berakhir pada setiap bulan (mm/hari). Garis 1 bulan mengikuti setiap bulan; makin panjang jendelanya, garisnya seharusnya makin halus dan responsnya makin tertunda, dan garis 12 bulan seharusnya hampir datar, karena setiap nilainya merata-ratakan satu tahun penuh. Jendela panjang yang berfluktuasi lebih besar daripada jendela pendek, atau lompatan pada satu garis yang tidak tercermin pada garis lain, berarti jumlah kumulatif tidak sejajar dengan bulan-bulannya.
+  - n: 13
+    en: 2eaf72f31169
+    id: |
+      ## 4. Satu bulan, langkah demi langkah
+
+      Jendela 3 bulan sampai Desember 2015, di GRASS. Sel ini ditulis untuk skala waktu `K`, bulan akhir `M`, dan tahun `Y` mana pun di dalam periode acuan (sebuah assert menyatakannya): tahun di luar periode acuan memerlukan aturan n + 1, yang ditangani bagian 5.
+
+      1. **Jendela periode acuan**: satu peta per tahun periode acuan, `w03_1991_12` dan seterusnya, masing-masing berupa rata-rata per hari.
+  - n: 14
+    en: b0b1e15ac9bd
+    id: |
+      **Lihat dulu sebelum lanjut.** Peta-peta jendela yang baru ditulis, dibaca kembali dari GRASS dan dirata-ratakan di daratan: satu nilai per tahun periode acuan, dengan nilai tahun yang diperingkat digambar sebagai garis datar. Nilainya seharusnya sedikit bervariasi dari tahun ke tahun di sekitar tingkat yang stabil, dengan setiap tahun ada. Celah atau tahun yang jauh dari yang lain berarti ada peta yang hilang atau salah dibangun, dan hal itu akan menggeser setiap peringkat yang dihitung berikutnya. Posisi garis datar di antara titik-titik, yang dicetak di bawah plot, memberi gambaran awal tentang peringkat di langkah berikutnya; peringkat di sana dihitung per sel, sehingga akan tersebar di sekitarnya.
+  - n: 15
+    en: 96951da70a63
+    id: |
+      2. **Peringkat, probabilitas, EDDI.** Peringkat 2015 di antara periode acuan adalah jumlah perbandingan di r.mapcalc: `(w_1991 < w_2015) + (w_1992 < w_2015) + ...` menghitung tahun-tahun dengan nilai lebih rendah, dan menambahkan 1 memberikan peringkat, terkecil = 1. Nilai seri dihitung setengah; peta itu dibandingkan dengan dirinya sendiri satu kali, dan karena itulah `- 1` muncul dalam suku seri. Probabilitas kemudian dikonversi ke $i = n + 1 - \text{rank}$ dari makalah (bagian 1), dan EDDI berasal dari rumus invers normal, yang ditulis sekali di dalam `eval()` agar nilai-nilai antaranya tidak disimpan sebagai peta.
+  - n: 16
+    en: 199ea800b10a
+    id: |
+      **Lihat dulu sebelum lanjut.** Peta peringkat dan peta EDDI yang baru ditulis. Peringkat harus berada di antara 1 dan jumlah tahun periode acuan, berupa bilangan bulat atau setengahan di tempat ada tahun yang seri, dan EDDI harus tetap di dalam rentang yang dicetak bagian 1 untuk n = 30, dengan laut kosong pada keduanya. Kedua peta seharusnya menunjukkan pola yang sama, karena EDDI hanya memberi label ulang pada peringkat; pada skala EDDI yang divergen, merah berarti kebutuhan lebih tinggi daripada median periode acuan dan biru lebih rendah. Peringkat di luar rentang itu, atau pola EDDI yang berbeda dari pola peringkat, berarti ada kesalahan dalam sebuah ekspresi; pemeriksaan numpy di langkah berikutnya menguji hal yang sama sel demi sel.
+  - n: 17
+    en: fb141373a3bb
+    id: |
+      3. **Hal yang sama di numpy, dan artinya.** `pgca.eddi.rank_in_baseline()` dan kedua rumus memberikan versi numpy, yang harus sama dengan peta GRASS. Baris-baris terakhir menempatkan hasilnya dalam besaran fisis: rata-rata ETrs jendela itu dibandingkan dengan median periode acuan, dirata-ratakan di daratan, untuk jendela 1 bulan dan 3 bulan.
+  - n: 18
+    en: 3bfcc30edaf3
+    id: |
+      Saat diuji, peringkat GRASS dan numpy sama di setiap sel daratan dan EDDI sampai 4.7e-07, tanpa nilai seri. Peringkatnya berkisar dari ke-11 sampai ke-30 dari 30 dan rata-rata EDDI daratan adalah +1.04: sebagian besar area berada di atas median periode acuannya untuk tiga bulan ini, sebagian sel di bawahnya (EDDI terendah di peta adalah -0.38).
+
+      Dalam besaran fisis, jendela 3 bulan itu rata-rata 5.82 mm/hari dibandingkan median periode acuan 5.56 (+4.7%), dan Desember saja 5.23 dibandingkan 5.03 (+4.0%). Persentase kecil, peringkat tinggi: di sini kebutuhan evaporatif hanya sedikit bervariasi dari tahun ke tahun, sehingga beberapa persen di atas median sudah tidak lazim. Karena itulah EDDI dibaca sebagai peringkat, bukan sebagai penyimpangan dalam milimeter.
+  - n: 19
+    en: b87033ff6d81
+    id: |
+      ## 5. Setiap bulan
+
+      Langkah yang sama untuk setiap bulan dan skala waktu, di numpy, lalu ditulis kembali ke GRASS dengan `numpy2raster` sebagai peta `eddi_<k>m_YYYY_MM` (misalnya `eddi_03m_2015_12`) dan didaftarkan di empat dataset, `eddi_01m` sampai `eddi_12m`. Setiap peta didaftarkan untuk bulan tempat jendelanya berakhir. Tahun di dalam periode acuan diperingkat di antara 30 nilai periode acuan; tahun di luarnya (1979-1990, 2021-2025) di antara 30 nilai itu ditambah dirinya sendiri, n = 31. Skala waktu k bulan tidak memiliki jendela untuk k - 1 bulan pertamanya, sehingga dataset-dataset itu berisi 564, 562, 559, dan 553 peta.
+
+      `compute()` murni numpy dan mengembalikan probabilitas untuk setiap bulan. `write()` menulis setiap peta, lalu mengatur satuan paling akhir, sehingga eksekusi ulang melewati peta yang sudah selesai, seperti di Bab 3 dan 4. Fungsi itu juga membandingkan deskripsi setiap dataset, yang mencatat periode acuan dan periode sumber, dengan apa yang akan ditulis eksekusi ini: jika `baseline` di `config.yml` atau rekaman `etrs` berubah, setiap peta pada skala waktu itu ditulis ulang.
+
+      **Sel lambat:** menulis dan mendaftarkan 2 238 peta; saat diuji, 216 detik.
+  - n: 20
+    en: 62ec216e44b7
+    id: |
+      **Lihat dulu sebelum lanjut.** Enam peta yang baru ditulis: EDDI 3 bulan untuk jendela yang berakhir Agustus 2015 sampai Januari 2016, dibaca kembali dari GRASS dengan satu skala divergen yang berpusat di 0 (merah: kebutuhan lebih tinggi daripada median periode acuan; biru: lebih rendah). Tahun-tahun ini berada di dalam periode acuan, sehingga nilainya harus tetap di dalam rentang yang dicetak bagian 1 untuk n = 30, dan laut harus kosong. Setiap jendela berbagi dua dari tiga bulannya dengan jendela sebelumnya, sehingga peta-peta itu seharusnya berubah secara bertahap dari satu bulan ke bulan berikutnya; seluruh peta yang berbalik tanda di antara bulan yang bertetangga menunjuk pada jendela yang dibangun dari bulan yang salah. Bagian 6 mengikuti kejadian ini dalam angka.
+  - n: 21
+    en: 590db396189d
+    id: |
+      **Lihat dulu sebelum lanjut.** Rata-rata EDDI daratan untuk setiap bulan dalam rekaman, pada 3 dan 12 bulan, dari probabilitas di memori. Di dalam periode acuan, nilai setiap sel untuk satu bulan kalender adalah peringkat periode acuannya yang diubah menjadi EDDI, yang seimbang di sekitar 0, sehingga rata-rata untuk bulan-bulan periode acuan yang dicetak di bawah plot seharusnya mendekati 0; nilai yang jelas bukan nol berarti tahun-tahun yang dijadikan pembanding bukan periode acuan. Di luar periode acuan, tidak ada yang memaksa nilai-nilai itu seimbang, sehingga deretan tahun tinggi atau rendah di sana adalah temuan yang perlu dicermati, bukan kesalahan. Garis 12 bulan seharusnya bergerak lebih lambat daripada garis 3 bulan.
+  - n: 22
+    en: 9dd0617afe4b
+    id: |
+      ## 6. Kategori, dan satu kejadian
+
+      Kategori EDDI adalah rentang persentil (EDDI User Guide, hlm. 16). Sisi kering (ED, *evaporative drought*): ED0 70-80, ED1 80-90, ED2 90-95, ED3 95-98, ED4 98-100; panduan itu menyatakan bahwa ini adalah "the same percentile breaks as in the US Drought Monitor". Sisi basah (EW): EW0 20-30, EW1 10-20, EW2 5-10, EW3 2-5, EW4 0-2. Karena EDDI naik seiring persentil, setiap batas juga merupakan nilai EDDI yang tetap, sehingga `r.recode` mengubah peta EDDI menjadi peta kategori: `*` menandai ujung terbuka, dan nilai yang tepat berada di batas masuk ke kategori atas. `r.category` melekatkan nama-namanya dan `r.colors` warnanya.
+
+      Satu jebakan saat membaca hasilnya kembali: peta kategori berisi bilangan bulat, dan `raster2numpy` mengembalikan -2147483648 untuk sel kosong pada peta integer, bukan NaN (ledger C91), sehingga `np.isfinite` tidak menemukan laut di sana.
+  - n: 23
+    en: 64e072049e88
+    id: |
+      Desember 2015 jatuh pada El Nino 2015-16: Oceanic Nino Index NOAA bernilai 2.59 untuk November-Januari ([CPC ONI](https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt)). Sel berikut menggambar peta kategori GRASS untuk 3 bulan sampai Desember 2015 dengan `grass.jupyter`, yang merender peta itu dengan warna dan nama kategori yang baru saja dilekatkan padanya.
+
+      **Lihat dulu sebelum lanjut.** Peta seharusnya hanya memakai warna dari tabel di atas, membiarkan laut kosong, dan mengikuti peta EDDI di bagian 4: sel dengan EDDI tertinggi di sana seharusnya berada di kategori paling kering di sini. Kategori yang tidak sesuai dengan nilai EDDI selnya berarti ada aturan dengan urutan yang salah atau batas yang salah.
+  - n: 24
+    en: cdfb179368fd
+    id: |
+      Keempat skala waktu berdampingan, digambar dari probabilitas di numpy dengan batas dan warna yang sama (matplotlib, karena dapat menaruh empat peta dalam satu gambar); sel ini memeriksa bahwa panel 3 bulan sama dengan peta GRASS di atas, dan mencetak berapa banyak sel daratan di setiap kategori.
+
+      **Lihat dulu sebelum lanjut.** Panel 3 bulan harus tampak persis seperti peta GRASS (jika tidak, assert gagal). Panel lainnya boleh berbeda darinya, karena setiap skala waktu menanyakan rentang bulan yang berbeda; yang salah adalah kategori di laut atau tabel hitungan yang kolom-kolomnya tidak masing-masing berjumlah sama dengan jumlah sel daratan yang dicetak di bagian 2.
+  - n: 25
+    en: 3f3fa69f887c
+    id: |
+      Kejadian yang sama sepanjang waktu: proporsi sel daratan pada ED1 atau lebih kering (persentil 80 atau lebih; ED0 adalah kategori kering paling ringan) untuk setiap bulan 2014-2016, pada setiap skala waktu. Tabel di bawah plot memberikan nilai-nilai yang dikutip teks di bawah. Proporsi ini, dan hitungan di atas, mencakup semua sel daratan dalam persegi panjang kajian di sekitar NTT (Bab 3), yang mencakup sebagian pulau-pulau tetangga; Bab 6 membatasinya ke sel-sel di kabupaten/kota NTT.
+
+      **Lihat dulu sebelum lanjut.** Setiap proporsi harus berada di antara 0 dan 100%, dan garis-garisnya seharusnya berbeda dalam kecepatan geraknya: garis 1 bulan dapat melompat dari satu bulan ke bulan berikutnya, sedangkan garis 12 bulan berubah perlahan karena jendela-jendela yang berurutan berbagi 11 dari 12 bulannya.
+  - n: 26
+    en: fee8a092d27a
+    id: |
+      Yang ditunjukkan keluaran, saat diuji:
+
+      - **Skala waktu mengubah gambarannya.** Untuk jendela yang berakhir Desember 2015, 862 dari 1 113 sel daratan tidak masuk kategori apa pun atau ED0 pada 1 bulan, sedangkan pada 3 bulan 685 sel berada di ED1 atau ED2 dan 86 mencapai ED3 (hitungan di bawah peta).
+      - **Kejadian itu tumbuh, memuncak, dan memudar.** Pada 3 bulan, proporsi pada ED1 atau lebih kering naik dari 13% pada September 2015 menjadi 74% pada November dan memuncak pada 96% pada Januari 2016, ketika proporsinya 82% pada 1 bulan dan 74% pada 6 bulan.
+      - **Jendela pendek cepat berfluktuasi, jendela panjang merekam efek jangka panjang.** Proporsi 1 bulan adalah 0.1% pada Februari 2016 dan 45% pada April; proporsi 12 bulan tetap di antara 42% dan 64% dari Januari sampai Mei 2016, lalu turun dari bulan ke bulan sampai 12% pada September.
+      - **2015-16 bukan satu-satunya episode.** Pada 3 bulan, 84% daratan berada pada ED1 atau lebih kering pada Oktober 2014 dan 73% pada November, ketika Oceanic Nino Index sudah bernilai 0.70 (Oktober-Desember 2014).
+
+      Apakah sinyal-sinyal ini sesuai dengan dampak pada tanaman atau air di NTT tidak diuji dalam seri ini.
+  - n: 27
+    en: f40287a8fa05
+    id: |
+      ## 7. Pemeriksaan terhadap pilihan lain dan implementasi lain
+
+      **Implementasi lain.** [Repositori `eddi`](https://github.com/bennyistanto/eddi) milik penulis seri ini menghitung EDDI dari AgERA5 dengan kode Python-nya sendiri; keluarannya untuk Sumba dipakai di sini jika berada di samping repositori ini di disk (`../eddi/output`). Berkasnya untuk 21 Desember 2015 berisi jendela 3 bulan dari 1 Oktober sampai 31 Desember (jendelanya berakhir di hari terakhir sebuah periode 10 harian), jendela yang sama dengan di sini. Repositori itu memakai tanaman acuan tinggi yang sama dan berbeda dalam dua hal: melaporkan persentil yang didefinisikan sebagai proporsi tahun periode acuan (1991-2020) yang nilainya sama dengan atau di bawah total saat ini, dan hanya mencakup Sumba, sehingga sel yang bertumpang tindih lebih sedikit.
+
+      Sel ini menghitung persentil yang sama dari jendela-jendela bab ini dan membandingkannya sel demi sel. Dengan 30 tahun periode acuan, satu tingkat peringkat setara 3.3 poin persentil. Yang diperiksa di sini adalah jendela dan peringkatnya, bukan plotting position atau langkah invers normal. Kesesuaian adalah bukti pendukung, bukan pembuktian: keduanya berangkat dari AgERA5, sehingga kesalahan di AgERA5 akan ada di keduanya.
+  - n: 28
+    en: e0fde824a8ee
+    id: |
+      Saat diuji, keduanya sama persis pada 39% dari 194 sel bersama; selisih rata-ratanya -2.41 poin persentil dan yang terbesar 43.3 (13 tingkat peringkat), dengan median 96.7 di sini dan 93.3 di repositori. Kesesuaian itu lebih lemah daripada yang seharusnya diberikan dua perhitungan dengan tanaman acuan yang sama. Uji sebelumnya membandingkan ETos rumput pendek seri ini (Bab 4) dengan berkas repositori yang sama: sama persis pada 78% sel, paling jauh berbeda 2 tingkat peringkat, kedua mediannya 93.3. Jadi berkas repositori itu berperilaku seperti hasil rumput pendek, meskipun metadatanya mencatat tanaman acuan tinggi (`et0_product: ETrs`). Salah satu kemungkinan penyebabnya, belum diperiksa: kode repositori itu memakai ulang berkas ET0 yang tersimpan bila berkas itu ada, dan metadatanya menggambarkan pengaturan eksekusi yang menulis keluaran itu, bukan tanaman acuan dari berkas yang tersimpan. Uji sebelumnya sudah memeriksa jendela dan peringkat bab ini; uji ini tidak menambah bukti baru sampai keluaran repositori itu dihitung ulang.
+
+      **Periode acuan lain.** NOAA memeringkat terhadap seluruh rekaman. Sel ini menghitung ulang 3 bulan sampai Desember 2015 dengan 1979-2025 sebagai periode acuan dan menghitung sel daratan yang kategorinya berubah.
+  - n: 29
+    en: 60dca7ff37e5
+    id: |
+      Saat diuji, memeringkat terhadap seluruh 47 tahun mengubah kategori 227 dari 1 113 sel daratan (20%), menggeser rata-rata EDDI dari +1.04 menjadi +0.99, dan melebarkan rentang yang mungkin menjadi -2.20 sampai +2.19. Seri ini mempertahankan 1991-2020, periode acuan WMO (lihat Persiapan), yang juga dipakai repositori eddi. Dengan pilihan NOAA, nilai-nilai bergeser seiring bertambahnya tahun: "n increases as the climatology is updated with time" (Hobbins et al. 2016, hlm. 1749).
+  - n: 30
+    en: dbc5b3a9aaea
+    id: |
+      **Lihat dulu sebelum lanjut.** Di mana pilihan periode acuan berpengaruh: EDDI dengan seluruh rekaman sebagai periode acuan dikurangi EDDI dengan periode acuan 1991-2020, untuk jendela yang sama, pada skala yang berpusat di 0 (merah: lebih tinggi dengan seluruh rekaman). Peta yang benar kosong di laut dan bernilai di setiap sel daratan, dan rerata yang dicetak di bawahnya seharusnya sama dengan selisih kedua rerata EDDI yang dicetak di atas, sampai batas pembulatan. Bidang yang jauh dari 0 adalah tempat tahun-tahun di luar periode acuan, 1979-1990 dan 2021-2025, mengubah seberapa tidak lazim jendela ini tampak; perubahan kategori yang dihitung di atas terletak di tempat pergeseran seperti itu melampaui batas kategori.
+  - n: 31
+    en: 70e78554dce5
+    id: |
+      ## 8. Checkpoint
+
+      Yang dibutuhkan bab berikutnya:
+
+      - empat dataset EDDI, masing-masing dengan satu peta untuk setiap bulan yang memiliki jendela penuh;
+      - nilai hanya di daratan, diperiksa pada dua bulan per skala waktu;
+      - setiap nilai di dalam rentang yang diizinkan plotting position untuk n = 31, sehingga tidak ada probabilitas yang mencapai 0 atau 1;
+      - peta kategori sama dengan batas-batas yang diterapkan pada peta dataset EDDI;
+      - peta dataset untuk Desember 2015 sama dengan peta langkah demi langkah di bagian 4;
+      - tabel kejadian ditulis ke `paths.outputs`.
+
+      Sel ini membaca ulang semua itu dari GRASS dan `paths.outputs`, sehingga berfungsi setelah kernel dimulai ulang dengan hanya Persiapan yang dijalankan. (Bagian 6-7 membutuhkan `means` dan `probs` di memori: setelah kernel dimulai ulang, jalankan lagi bagian 2, 3, dan 5; pekerjaan yang sudah selesai dilewati dan sisanya hanya memakan waktu beberapa detik.)
+  - n: 32
+    en: 56e470255e5b
+    id: |
+      ## Ringkasan
+
+      Yang kini ada di mapset `ch05`:
+
+      - `etrs_month`: total ETrs bulanan (mm), satu peta per bulan;
+      - `eddi_01m`, `eddi_03m`, `eddi_06m`, `eddi_12m`: EDDI untuk jendela yang berakhir di setiap bulan, periode acuan 1991-2020. Probabilitas dan persentil tidak disimpan sebagai peta; tabel batas di bagian 6 mengubah EDDI menjadi kategori bila diperlukan;
+      - peta-peta langkah demi langkah di bagian 4 (`w03_*_12`, `rank03_2015_12`, `prob03_2015_12`, `eddi_step03_2015_12`) dan peta kategori `cat03_2015_12`, lengkap dengan nama dan warna.
+
+      Di disk, di `paths.outputs/ch05`: berkas-berkas pendaftaran dan `share_ed1_2014_2016.csv`. Di `src/pgca`: `eddi.py`, dengan uji di `tests/test_eddi.py`.
+
+      Yang kini dapat Anda lakukan: membangun indeks iklim berbasis peringkat dari dataset harian apa pun di GRASS, memeriksanya dengan dua cara, dan membacanya sebagai kategori.
+
+      **Bab 6** membandingkan tahun-tahun El Nino dengan deret EDDI ini, meringkasnya menurut wilayah administrasi, dan mengekspor peta dan data untuk dipakai di luar GRASS.
+
+      ## Pemecahan masalah
+
+      | Gejala | Penyebab | Solusi |
+      |---|---|---|
+      | `AssertionError: etrs does not cover the baseline` | Bab 4 hanya menjalankan tahun-tahun latihan | jalankan Bab 4 dengan `run_full: true` |
+      | `AssertionError: a land cell has a missing day` | ada celah di `etrs` | jalankan ulang Bab 4; checkpoint-nya memeriksa kelengkapan hari |
+      | `Too many open files` dari `t.rast.aggregate` | granul dengan banyak peta (bukan jumlah bulanan dari peta harian) | turunkan `file_limit` (misalnya 20) agar `r.series` berjalan tanpa membuka semua berkas sekaligus |
+      | GRASS dan numpy berbeda hanya di sel laut | `raster2numpy` mengembalikan -2147483648 untuk null pada peta integer | bandingkan dengan `np.iinfo(np.int32).min` (bagian 6) |
+      | Februari tahun kabisat berperingkat sangat tinggi pada 1 bulan | yang diperingkat adalah total, bukan rata-rata per hari | `pgca.eddi.window_means()` (bagian 3) |
+      | `NameError: means` atau `probs` di bagian 6-7 | kernel dimulai ulang | jalankan bagian 2, 3, dan 5 lebih dulu |
+      | Galat memori pada area yang luas | `totals` dan empat array `means` (bagian 3 mencetak ukurannya) | proses skala waktu satu per satu |
+      | Perbandingan dengan repositori eddi dilewati | keluarannya tidak ada di disk Anda | tidak ada yang perlu diperbaiki; sisa bab tidak membutuhkannya |
+
+      ## Referensi
+
+      - Hobbins, M. T., A. Wood, D. J. McEvoy, J. L. Huntington, C. Morton, M. Anderson dan C. Hain (2016). The Evaporative Demand Drought Index. Part I: Linking drought evolution to variations in evaporative demand. Journal of Hydrometeorology 17(6), 1745-1761. <https://doi.org/10.1175/JHM-D-15-0121.1>
+      - Vicente-Serrano, S. M., S. Begueria dan J. I. Lopez-Moreno (2010). A multiscalar drought index sensitive to global warming: the Standardized Precipitation Evapotranspiration Index. Journal of Climate 23, 1696-1718. <https://doi.org/10.1175/2009JCLI2909.1> (dirujuk Hobbins et al. untuk pers. 4; tidak dibaca untuk seri ini)
+      - Lukas, J., M. Hobbins, I. Rangwala dan tim EDDI (2017). The EDDI User Guide, v1.0. <https://psl.noaa.gov/eddi/pdf/EDDI_UserGuide_v1.0.pdf>
+      - NOAA Physical Sciences Laboratory. Evaporative Demand Drought Index: <https://psl.noaa.gov/eddi/>
+      - NOAA Climate Prediction Center. Oceanic Nino Index: <https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt>
+      - World Meteorological Organization. Updated 30-year reference period reflects changing climate: <https://wmo.int/media/news/updated-30-year-reference-period-reflects-changing-climate>
+      - Istanto, B. `eddi`: Python EDDI from AgERA5: <https://github.com/bennyistanto/eddi>
+      - GRASS Development Team. Halaman manual: [t.rast.aggregate](https://grass.osgeo.org/grass-stable/manuals/t.rast.aggregate.html), [r.series](https://grass.osgeo.org/grass-stable/manuals/r.series.html), [r.mapcalc](https://grass.osgeo.org/grass-stable/manuals/r.mapcalc.html), [r.recode](https://grass.osgeo.org/grass-stable/manuals/r.recode.html), [r.category](https://grass.osgeo.org/grass-stable/manuals/r.category.html), [r.colors](https://grass.osgeo.org/grass-stable/manuals/r.colors.html), [t.support](https://grass.osgeo.org/grass-stable/manuals/t.support.html), [t.register](https://grass.osgeo.org/grass-stable/manuals/t.register.html)

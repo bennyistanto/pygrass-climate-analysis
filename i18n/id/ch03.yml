@@ -1,0 +1,298 @@
+# Bab 3, edisi Bahasa Indonesia. Build: python tools/build_id.py 3
+# `en` is the sha1[:12] of the English markdown cell; the build stops when it no longer matches.
+chapter: 3
+comments:
+  "# raw inputs; Chapters 4 and 5 read them from here": "# masukan mentah; Bab 4 dan 5 membacanya dari sini"
+  "# this chapter's quality checks": "# pemeriksaan kualitas bab ini"
+  "# grass.jupyter turns overwriting on for every tool": "# grass.jupyter mengaktifkan overwrite untuk setiap tool"
+  "# reuse Chapter 2's zips (Tmax and Tmin 2015)": "# pakai ulang zip dari Bab 2 (Tmax dan Tmin 2015)"
+  "# downloads only if the zip is missing; always unzips": "# mengunduh hanya jika zip belum ada; selalu mengekstrak"
+  "# reused by the previews below": "# dipakai ulang oleh pratinjau di bawah"
+  "# last: units mark the map as finished": "# terakhir: satuan menandai peta sudah selesai"
+  "# one figure per unit, so each scale has one meaning": "# satu gambar per satuan, agar setiap skala hanya punya satu makna"
+  "# in-process reads use the region pygrass last saw (Chapter 2, section 4)": "# pembacaan di dalam proses memakai region yang terakhir dilihat pygrass (Bab 2, bagian 4)"
+  "# 0 on land, null over the sea": "# 0 di daratan, null di laut"
+cells:
+  - n: 0
+    en: e53ea7d2abdf
+    id: |
+      Seri tutorial: **Analisis kekeringan dan musim hujan dengan GRASS dan Python**
+
+      # Bab 3: Mengimpor Rekaman Data dan Memeriksanya
+  - n: 1
+    en: a0f43df97311
+    id: |
+      **Sekilas**
+
+      - **Yang akan Anda bangun:** enam deret waktu GRASS untuk area persegi panjang di sekitar Nusa Tenggara Timur (NTT), satu untuk setiap variabel AgERA5 yang dibutuhkan bab-bab berikutnya (Tmax, Tmin, titik embun, angin 10 m, radiasi matahari, dan evapotranspirasi acuan milik AgERA5 sendiri), dengan satu peta per hari, satuan dan label pada setiap peta, serta tabel pemeriksaan kualitas.
+      - **Dua ukuran:** secara bawaan bab ini mengimpor tahun-tahun latihan 2015 dan 2016 (731 hari, termasuk satu tahun kabisat). Dengan `run_full: true` di `config.yml`, bab ini mengimpor 1979-2025: 17 167 hari dan 103 002 peta. Bab 4 dan 5 membutuhkan rekaman lengkap, karena EDDI membandingkan setiap tanggal dengan periode acuan (*baseline*) panjang pada musim yang sama (untuk sementara seri ini memakai 1991-2020, `baseline` di `config.yml`).
+      - **Yang Anda perlukan:** Bab 1 dan 2; akun CDS (Bab 1) atau arsip AgERA5 lokal; dan `paths.staged` yang sudah diisi di `config.yml` (lihat Persiapan).
+      - **Waktu dan ruang disk:** saat diuji di Windows 11 dengan 8 dari 80 CPU logis terpakai, tahun-tahun latihan memakan waktu 453 detik dari arsip lokal dan 538 detik dari unduhan CDS yang sudah ada di disk (10 unduhan itu memakan waktu sekitar 40 menit lagi). Rekaman lengkap memakan waktu 3 626 detik, sekitar satu jam, dari arsip. Rekaman lengkap memakai 771 MB dalam 1 339 030 berkas di mapset GRASS, ditambah 392 MB berkas yang disiapkan; tahun-tahun latihan sekitar 33 MB dan 17 MB. Keluaran yang ditampilkan berasal dari eksekusi lengkap; checkpoint mencetak waktu dan ruang disk Anda sendiri. Gambar pratinjau setelah setiap langkah menambah sekitar 14 detik; gambar-gambar itu dibuat pada eksekusi berikutnya di mapset yang sudah jadi, sehingga waktu di atas tidak mencakupnya.
+      - **Bahasa:** teks diterjemahkan dari edisi bahasa Inggris; kode, keluaran sel, dan label gambar tetap dalam bahasa Inggris (lihat Bab 1).
+  - n: 2
+    en: 31a8138c7979
+    id: |
+      **Tujuan pembelajaran.** Setelah bab ini Anda dapat:
+
+      1. Merencanakan pekerjaan besar: mengukur waktu setiap langkah pada satu variabel-tahun, mengekstrapolasikannya ke rekaman lengkap, dan membandingkan perkiraan itu dengan hasil eksekusi.
+      2. Menyiapkan data agar GRASS membaca setiap sumber satu kali saja: satu berkas kecil per variabel dan tahun untuk area Anda.
+      3. Mengimpor, mengganti nama, memberi label, dan mendaftarkan ribuan peta dengan alur kerja yang dapat dihentikan dan dilanjutkan tanpa mengulang tahun-tahun yang sudah selesai.
+      4. Membaca deret waktu yang berada di mapset lain.
+      5. Memeriksa rekaman panjang dari hari yang hilang, mask daratan yang berubah, nilai yang mustahil secara fisik, dan ketidaksesuaian antarvariabel, sebisa mungkin memakai apa yang sudah disimpan GRASS.
+  - n: 3
+    en: 6b332a23807a
+    id: |
+      ## Persiapan
+
+      **Sebelum menjalankan**, buka `config.yml` dan isi `paths.staged`, yang baru di bab ini, dengan sebuah folder di luar OneDrive di samping `downloads`. Folder ini menampung satu NetCDF kecil per variabel-tahun (17 MB untuk tahun-tahun latihan saat diuji). Sel persiapan menolak path relatif atau path di dalam OneDrive, seperti dijelaskan di Bab 1.
+
+      Masukan mentah ditaruh di mapset tersendiri, `agera5`, yang akan dibaca oleh Bab 4 dan 5, sehingga bab berikutnya dapat dijalankan ulang atau dihapus tanpa menyentuh hasil impor 47 tahun. Rencana di Bab 1 menaruh keenam variabel di satu mapset ini, bukan satu mapset per variabel. Alasannya: saat diuji, pygrass hanya dapat mengatur satuan pada peta di mapset tempat kernel dimulai (bagian 7), dan satu mapset membuat hal itu tetap sederhana. Pemeriksaan di bagian akhir dijalankan dari mapset kedua, `ch03`. Keduanya baru, sehingga tidak mungkin ada mask yang tertinggal dan penghapusan mask seperti di Bab 2 tidak diperlukan.
+  - n: 4
+    en: 14bc4a68e6b1
+    id: |
+      Satu baris di sel ini membatalkan sebuah pengaturan bawaan. `grass.jupyter.init()` mengatur `GRASS_OVERWRITE=1` untuk proses ini dan setiap tool yang dijalankannya, sehingga tool mana pun dapat menimpa peta atau dataset yang sudah ada tanpa konfirmasi ([grass.jupyter](https://grass.osgeo.org/grass-stable/manuals/libpython/grass.jupyter.html)). Bab 1 dan 2 bergantung padanya tanpa masalah, karena setiap sel di sana membuat ulang data kecilnya sendiri. Di sini hal itu berbahaya: saat diuji, `t.create` tanpa opsi overwrite mengganti dataset yang sudah ada dan membatalkan pendaftaran semua petanya. Dengan pengaturan bawaan itu dibatalkan, setiap overwrite di bab ini diminta secara eksplisit dengan `overwrite=True`.
+
+      `RUN_FULL` berasal dari `config.yml`. Biarkan bernilai `false` sampai eksekusi latihan berhasil sekali.
+  - n: 5
+    en: d3a9fde5fb88
+    id: |
+      Fungsi bantu yang dipakai di seluruh bab. `days_of()` mencantumkan hari-hari dalam satu tahun, dan `map_names()` memberikan nama GRASS setiap peta harian satu variabel-tahun, `<variable>_<YYYYMMDD>` seperti di Bab 2. `present()` mencantumkan peta yang sudah ada di `agera5`, dan dengan cara inilah setiap langkah di bawah tahu apa yang sudah selesai. `search_path()` mengembalikan mapset-mapset yang ditelusuri GRASS, diurai dari JSON, format yang direkomendasikan manual `g.mapsets` untuk skrip.
+  - n: 6
+    en: 65ecd5a08634
+    id: |
+      ## 1. Ukur besarnya pekerjaan
+
+      Sebelum menjalankan proses yang memakan waktu lama, hitung dulu apa saja yang harus dihasilkan di akhir. Rekaman lengkap adalah angka yang perlu direncanakan, walaupun Anda memulai dengan tahun-tahun latihan.
+  - n: 7
+    en: 3fdb0aa62ac3
+    id: |
+      ## 2. Ambil data
+
+      Jika `paths.agera5_archive` menunjuk ke salinan AgERA5 lokal, setiap variabel-tahun dibaca dari sana dan bagian ini tidak melakukan apa pun. Jika tidak, setiap variabel-tahun adalah satu permintaan CDS seperti yang dibuat di Bab 2: satu tahun penuh, dipotong ke area di sisi server, dikirim sebagai zip berisi berkas harian. Zip dari Bab 2 (Tmax dan Tmin 2015) dipakai ulang, sehingga tahun-tahun latihan membutuhkan 10 permintaan baru dan rekaman lengkap 280.
+
+      Saat diuji, 10 permintaan latihan memakan waktu sekitar 40 menit seluruhnya, 3.0 sampai 6.6 menit masing-masing termasuk waktu dalam antrean CDS, dan setiap zip berukuran 10.6 sampai 11.0 MB untuk satu variabel-tahun di NTT. Dengan laju itu, 280 permintaan untuk rekaman lengkap memakan waktu sekitar 19 jam dan sekitar 3 GB zip; ini ekstrapolasi, bukan unduhan lengkap yang diukur. Permintaan dijalankan satu per satu; menjalankan beberapa sekaligus belum diuji.
+
+      **Sel berikut mengirim satu permintaan CDS untuk setiap variabel-tahun yang belum ada di disk.** Jika terhenti, jalankan lagi: tahun-tahun yang sudah selesai dilewati, dan unduhan yang terputus dimulai ulang (setiap unduhan ditulis dengan nama sementara sampai selesai). Sel ini juga mengekstrak setiap zip yang dipakainya, termasuk yang dipakai ulang.
+  - n: 8
+    en: b57e1732b400
+    id: |
+      ## 3. Satu berkas per hari, atau satu berkas per tahun?
+
+      Bab 2 mengimpor satu peta per panggilan `r.in.gdal`. Jika diulang 103 002 kali, beban waktu setiap panggilan menentukan apakah impornya memakan waktu menit atau jam, jadi ukurlah sebelum memutuskan.
+
+      Setiap panggilan untuk satu hari adalah proses baru yang membuka berkasnya lagi. Dari arsip ada beban tambahan kedua: berkas tahunan yang diperiksa dikompresi dalam blok berukuran 31 hari kali 200 kali 400 sel, sehingga membaca satu hari berarti mendekompresi seluruh blok 31 hari di sekitarnya (dua blok berdampingan untuk NTT), dan karena setiap hari dibaca oleh proses terpisah, hal itu terulang untuk setiap hari dalam blok. Alternatifnya adalah menyiapkan setiap variabel-tahun lebih dulu: potong area Anda dari sumber dalam satu kali baca (atau tumpuk berkas CDS harian dalam satu tahun) menjadi satu NetCDF kecil, lalu impor semua harinya dengan satu panggilan `r.in.gdal`.
+
+      Sel ini mengukur waktu kedua cara pada variabel-tahun pertama: 31 impor satu hari yang dijalankan `NPROCS` sekaligus, dibandingkan dengan menyiapkan dan mengimpor satu tahun penuh. Peta uji dihapus sesudahnya (impor multi-band juga membuat *imagery group*, dijelaskan di bagian 5).
+  - n: 9
+    en: 6b58e7a5b814
+    id: |
+      Cara kedua tercatat berkali-kali lebih cepat, dan kedua sumber data sama-sama berakhir sebagai berkas tahunan kecil yang sejenis, sehingga sisa bab ini memakai cara itu untuk keduanya. Kedua perkiraan tidak mencakup penggantian nama, pemberian label, dan pendaftaran, yang waktunya diukur di bagian 6.
+
+      Fungsi bantu yang menyiapkan berkas, `agera5.stage_year()` di `src/pgca/agera5.py`, cukup pendek untuk dibaca. Dari arsip, fungsi ini memilih pusat sel berdasarkan kecocokan terdekat, seperti yang ditunjukkan Bab 1 sebagai keharusan (memotong dengan float diam-diam membuang baris dan kolom tepi). Dari unduhan CDS, fungsi ini menumpuk berkas harian menurut urutan tanggal. Kemudian fungsi ini memeriksa bahwa berkas berisi setiap hari dalam tahun itu secara berurutan, dengan ukuran 32 kali 64 sel yang diharapkan, dan menulis dengan nama sementara lebih dulu, sehingga eksekusi yang terhenti tidak pernah meninggalkan berkas yang tampak sudah selesai.
+  - n: 10
+    en: 1d5fcc0e09ef
+    id: |
+      ## 4. Siapkan setiap variabel-tahun
+
+      Satu berkas per variabel-tahun, satu per satu; berkas yang sudah disiapkan diperiksa dan dilewati. Saat diuji, tahun-tahun latihan memakan waktu 14 detik dari arsip dan 102 detik dari unduhan CDS (menumpuk 365 atau 366 berkas kecil per variabel-tahun), dan rekaman lengkap 336 detik dari arsip.
+  - n: 11
+    en: cf0c7d6ab6cc
+    id: |
+      Satuan ikut bersama data. Alih-alih mengetiknya, baca atribut `units` yang dibawa setiap berkas, dan periksa bahwa nilainya sama di setiap tahun:
+  - n: 12
+    en: a8ae3e01563b
+    id: |
+      **Lihat dulu sebelum lanjut.** Sebelum mengimpor apa pun, plot satu hari dari berkas yang sudah disiapkan, Tmax dan Tmin dengan satu skala warna, dibaca dengan xarray, karena GRASS belum melihat berkas-berkas ini. Berkas yang benar menampilkan pulau-pulau dengan nilai, laut kosong (null, digambar putih) dan utara di atas, serta baris ringkasan Tmin yang lebih rendah daripada Tmax. Peta yang terbalik, bergeser satu baris atau kolom, atau terisi di atas laut berarti pemotongannya salah, dan setiap peta yang diimpor darinya di bagian 5 akan membawa kesalahan itu.
+
+      Sel ini memilih satu hari, `PREVIEW_DAY`, pada tahun yang diimpor baik oleh eksekusi latihan maupun eksekusi lengkap; pratinjau-pratinjau berikutnya menggambar hari yang sama.
+  - n: 13
+    en: 48c458f5d5cb
+    id: |
+      Kedua baris ringkasan seharusnya menghitung sel yang sama dan null yang sama: mask daratannya sama di kedua berkas. Bagian 5 menggambar hari ini lagi, dibaca kembali dari GRASS.
+  - n: 14
+    en: 7b949d83745b
+    id: |
+      ## 5. Impor, ganti nama, dan beri label
+
+      Tiga langkah per variabel-tahun, masing-masing di selnya sendiri:
+
+      1. **Impor**: satu panggilan `r.in.gdal -rk` per berkas, `NPROCS` berkas sekaligus, cara yang diukur di bagian 3. Impor multi-band menamai petanya menurut band; `-k` membuat nama itu berupa nomor band, `tmax_2015.1` sampai `tmax_2015.365`, apa pun nama band yang dibawa berkasnya.
+      2. **Ganti nama** menjadi `tmax_20150101` dan seterusnya, dengan satu panggilan `g.rename` per tahun yang menerima daftar nama lama dan baru, alih-alih satu panggilan (dan satu proses) per peta.
+      3. **Label**: semantic label dan satuan diatur di dalam proses Python ini dengan `Info` dari pygrass, seperti di Bab 2, yang di sana sekitar 70 kali lebih cepat daripada satu panggilan `r.support` per peta.
+
+      Satu variabel-tahun dianggap selesai jika semua peta hariannya ada dan peta terakhirnya sudah diberi satuan. Label dikerjakan menurut urutan tanggal dan setiap peta mendapat labelnya sebelum satuannya, sehingga tahun yang terhenti di tengah jalan tampak belum selesai dan dikerjakan ulang. Saat diuji, ketiga langkah memakan waktu 53 detik untuk tahun-tahun latihan dan 1 212 detik, sekitar 20 menit (impor 721 detik, ganti nama 262 detik, label 229 detik) untuk rekaman lengkap.
+  - n: 15
+    en: 311cf8c35fc4
+    id: |
+      Saat diuji, impor multi-band juga mencatat peta-petanya sebagai **imagery group**: daftar peta bernama yang diterima tool imagery GRASS sebagai satu masukan ([i.group](https://grass.osgeo.org/grass-stable/manuals/i.group.html)). Tidak ada yang membutuhkannya di sini, sehingga group yang dibuat eksekusi ini dihapus setelah penggantian nama.
+  - n: 16
+    en: 882a18eae94d
+    id: |
+      **Lihat dulu sebelum lanjut.** Baca kembali `PREVIEW_DAY` dari GRASS, satu peta per variabel. Setiap judul membawa satuan yang tersimpan pada peta itu sendiri, dibaca dengan `Info`, bukan diambil dari tabel `UNITS`, sehingga judul tanpa satuan menunjukkan peta yang terlewat pada langkah label. Variabel dengan satuan yang sama berbagi satu skala warna: ketiga suhu digambar bersama, sedangkan angin, radiasi, dan ET acuan masing-masing mendapat satu gambar. Periksa bahwa baris `tmax` cocok dengan baris berkas yang disiapkan yang dicetak di bagian 4 untuk hari yang sama, bahwa jumlah null sama di setiap peta (laut), bahwa titik embun berada di bawah Tmax, dan bahwa angin, radiasi, serta ET acuan bernilai nol atau positif. Jika satu variabel tampak salah, jalankan ulang ketiga sel di bagian ini untuk variabel itu sebelum mendaftarkan apa pun.
+  - n: 17
+    en: 11e94fe00d1e
+    id: |
+      ## 6. Daftarkan deret waktu
+
+      Satu space-time raster dataset (STRDS) per variabel, dinamai menurut variabelnya: `tmax`, `tmin`, `tdew`, `ws10`, `srad`, `et0`. **Semantic type**-nya, yang diatur per variabel di `config.yml`, mencatat apa arti setiap nilai: `max` untuk Tmax, `min` untuk Tmin, `mean` untuk rata-rata harian (titik embun, angin), dan `sum` untuk total harian (radiasi dalam J m-2 per hari, ET acuan dalam mm per hari). Anggap ini sebagai deskripsi: baik manual [t.create](https://grass.osgeo.org/grass-stable/manuals/t.create.html) maupun [t.rast.aggregate](https://grass.osgeo.org/grass-stable/manuals/t.rast.aggregate.html) tidak menyebutkan bahwa tipe itu dipakai, dan di kode sumber GRASS 8.5.0 `t.rast.aggregate` hanya memakai `method=` miliknya (bawaannya average), sehingga sebuah agregasi tetap memerlukan metode yang Anda pilih sendiri.
+
+      Satu aturan dari Bab 2 dan satu aturan baru. Daftarkan dengan nama yang lengkap kualifikasinya (`tmax_20150101@agera5`): nama tanpa kualifikasi memerlukan pencarian per peta, sekitar empat kali lebih lambat saat diuji. Dan jangan pernah membuat ulang dataset lengkap dengan `t.create --overwrite`, yang membatalkan pendaftaran setiap peta di dalamnya. Karena itu sel ini membuat dataset hanya jika belum ada, menanyakan peta mana yang sudah ada di dalamnya, dan hanya mendaftarkan sisanya.
+  - n: 18
+    en: 67bff9a6caf6
+    id: |
+      Dua perbaikan membuat sel ini aman dijalankan ulang. `t.register` menulis baris-baris peta lebih dulu dan ringkasan dataset (jumlah peta, cakupan, minimum dan maksimum) di akhir, sehingga pendaftaran yang terhenti dapat meninggalkan ringkasan yang tidak mutakhir; sel ini membandingkannya dengan peta yang terdaftar dan membangunnya ulang dengan `t.support -u` jika keduanya tidak cocok. Dan jika bagian 5 mengimpor ulang tahun yang sudah terdaftar, `t.support -m` memperbarui nilai tersimpan dari peta-peta tersebut.
+
+      **Sel lambat:** saat diuji, sekitar 35 detik per variabel untuk tahun-tahun latihan dan 1 610 detik, sekitar 27 menit (sekitar 16 ms per peta) untuk rekaman lengkap.
+  - n: 19
+    en: b7c0edd648bb
+    id: |
+      Dua hal yang perlu dibaca di tabel ini. `end` adalah akhir interval peta terakhir: hari terakhir berlangsung sampai tengah malam, yang merupakan awal hari berikutnya (Bab 2, bagian 6). Dan kolom `min` dan `max` tidak dihitung oleh sel ini: basis data temporal menyimpan minimum dan maksimum setiap peta saat peta itu didaftarkan, dan `t.info` melaporkan nilai ekstrem untuk seluruh dataset. Bagian 8 memakai nilai tersimpan yang sama untuk memeriksa setiap peta.
+  - n: 20
+    en: e77259d23101
+    id: |
+      **Lihat dulu sebelum lanjut.** Basis data temporal kini menjadi indeks yang dipakai bab-bab berikutnya untuk mencari menurut tanggal. Lihat isinya untuk satu tahun `tmax`: untuk setiap peta yang terdaftar, tanggalnya serta Tmax terendah dan tertinggi di daratan pada hari itu, diambil dari basis data dengan kondisi `where` pada `start_time`, tanpa membuka satu peta pun. Pendaftaran yang benar memberikan satu nilai per hari dalam tahun itu di setiap deret, maksimum di atas minimum setiap hari, keduanya di dalam `min` dan `max` tabel di atas, dan perubahan yang bertahap sepanjang musim. Celah, lonjakan pada satu hari, atau nilai yang khas untuk variabel lain berarti ada peta yang didaftarkan dengan tanggal atau nama yang salah.
+  - n: 21
+    en: 2c3f080d73ed
+    id: |
+      Sekarang bandingkan rencana dari bagian 3 dengan apa yang terjadi. Perkiraan itu mencakup penyiapan dan impor, satu berkas pada satu waktu; impor sebenarnya berjalan `NPROCS` sekaligus, dan tiga langkah sama sekali tidak termasuk dalam perkiraan:
+  - n: 22
+    en: 31aa19c3a797
+    id: |
+      ## 7. Bekerja dari mapset lain
+
+      Bab 4 dan 5 akan bekerja di mapset-nya sendiri dan membaca masukan-masukan ini. Lakukan hal yang sama di sini: pindah ke mapset baru `ch03` untuk pemeriksaan.
+
+      > **Mulai dari sini kernel berada di `ch03`.** Untuk menjalankan ulang apa pun di atas, atau setelah mengubah `config.yml`, mulai ulang kernel dan jalankan dari Persiapan. Pekerjaan yang sudah selesai dilewati, jadi bebannya kecil.
+
+      `session.switch_mapset()` mengubah mapset untuk setiap tool GRASS yang dijalankan sejak saat itu: `t.rast.list`, `r.mapcalc`, dan lainnya berjalan di `ch03`. Fungsi ini tidak mengubah kode pygrass yang berjalan di dalam proses Python ini. Saat diuji, setelah perpindahan itu pygrass masih menganggap `agera5` sebagai mapset saat ini: mengatur satuan dengan `Info` pada peta `agera5` tetap berhasil, dan peta yang ditulis dengan `RasterRow` masuk ke `agera5`, bukan `ch03`. Pembacaan tidak terpengaruh, karena Anda menyebutkan nama mapset-nya. Jadi perpindahan ini melindungi `agera5` dari tool, bukan dari penulisan di dalam proses. Bab ini melakukan penulisan di dalam proses (bagian 5) sebelum perpindahan dan hanya membaca sesudahnya; Bab 4 dan 5, yang menulis dengan pygrass, memulai kernelnya langsung di mapset masing-masing.
+  - n: 23
+    en: 0f2983afd41c
+    id: |
+      Setiap mapset memiliki region sendiri, dan mapset baru dimulai dari region bawaan project, jadi atur region lagi setelah berpindah:
+  - n: 24
+    en: 8f02f225deca
+    id: |
+      Peta di mapset lain dapat dibaca dengan nama lengkapnya (`tmax_20150101@agera5`) kapan saja, tetapi tool temporal hanya membuka basis data temporal dari mapset yang ada di search path. Panggilan ini memang dimaksudkan gagal pada kali pertama. Sel ini menangkap apa yang dicetak GRASS dan menampilkan baris galatnya; GRASS juga membuat basis data temporal milik `ch03` di sini, seperti yang dilakukannya di setiap mapset saat tool `t.*` pertama kali dijalankan di sana. Pada eksekusi ulang, search path sudah diatur dan panggilannya berhasil.
+  - n: 25
+    en: e2abb8571ef7
+    id: |
+      Tambahkan `agera5` ke search path. Pengaturan ini disimpan di `ch03`, sehingga tetap berlaku:
+  - n: 26
+    en: 8a4399ada243
+    id: |
+      ## 8. Pemeriksaan kualitas
+
+      Rekaman panjang dapat salah dengan cara yang tidak pernah terlihat pada satu peta: satu hari hilang, impor yang keliru untuk satu tahun, mask daratan yang berubah, nilai yang tidak mungkin diberikan instrumen mana pun, atau dua variabel yang saling bertentangan. Membaca seluruh 103 002 peta dari GRASS akan lambat: saat diuji, `RasterRow` pygrass memerlukan sekitar 41 ms per peta (sekitar 70 menit seluruhnya) dan `t.rast.univar` dengan `nprocs=8` sekitar 79 ms (sekitar 2.3 jam). Karena itu setiap pemeriksaan mengambil jawabannya dari sumber yang paling ringan untuk diakses:
+
+      - **Apa yang terdaftar, serta minimum dan maksimum setiap peta:** sudah ada di basis data temporal (`t.rast.list`).
+      - **Pemeriksaan sel demi sel:** dari berkas tahunan yang disiapkan dengan numpy, satu tahun sekaligus agar memori tetap kecil untuk area yang lebih luas. Dua pemeriksaan di bawah memastikan bahwa peta GRASS cocok dengan berkas-berkas ini.
+  - n: 27
+    en: e391f4fcd2b2
+    id: |
+      **Lihat dulu sebelum lanjut.** Daftar yang baru dibuat memuat setiap peta terdaftar beserta tanggalnya, sehingga jumlah peta per tahun dapat diambil dari sana tanpa memanggil GRASS lagi. Setiap tahun seharusnya memiliki peta sebanyak jumlah harinya (366 pada tahun kabisat, 365 pada tahun lainnya), dan keenam variabel memiliki jumlah yang sama. Tahun dengan peta yang hilang atau berlebih tampak sebagai batang yang tidak mencapai tanda skalanya, atau yang melewatinya, dan baris yang dicetak menghitung tahun-tahun seperti itu.
+  - n: 28
+    en: 69e52814e341
+    id: |
+      Sekarang pemeriksaan sel demi sel. Untuk setiap variabel dan hari, pemeriksaan ini mencatat minimum, maksimum, dan rerata di daratan, jumlah sel valid, apakah sel valid itu tepat sama dengan sel valid pada peta Tmax pertama (AgERA5 hanya mencakup daratan, jadi inilah mask daratan), dan berapa banyak sel yang negatif atau tepat nol. Pemeriksaan ini juga membandingkan variabel sel demi sel, untuk dua hal yang secara fisik seharusnya tidak terjadi:
+
+      - **Tmin di atas Tmax**: suhu minimum hari itu di atas suhu maksimumnya.
+      - **Titik embun di atas Tmax**: titik embun adalah suhu ketika udara akan jenuh, yang menempatkannya pada atau di bawah suhu udara, sehingga rata-rata titik embun harian di atas suhu maksimum hari itu seharusnya tidak terjadi. (Seri ini belum memeriksa definisi tersebut terhadap sumber primer.)
+
+      Setiap kasus disimpan beserta tanggal, sel, dan besarnya. Untuk NTT, mask daratan seharusnya berisi 1 113 dari 2 048 sel, jumlah sel bukan null di Bab 2.
+  - n: 29
+    en: 8395b9ddc3b8
+    id: |
+      **Apakah impor mempertahankan setiap nilai?** Bandingkan minimum dan maksimum tersimpan setiap peta GRASS dengan hari yang sama di berkas yang disiapkan. Pemeriksaan ini mencakup setiap peta tanpa beban tambahan; peta yang diimpor dari band yang salah, atau dengan tanggal yang salah, hampir pasti akan berbeda. Basis data temporal menyimpan minimum dan maksimum yang dibulatkan ke enam desimal, sehingga perbandingannya mengizinkan selisih 1e-6 dalam satuan variabel itu sendiri ditambah sepersejuta dari nilainya (begitulah `np.isclose` menggabungkan kedua toleransinya). Tanpa bagian absolut itu, 48 dari 731 peta angin, dengan minimum harian sekitar 0.17 m s-1, gagal hanya karena pembulatan saat diuji.
+  - n: 30
+    en: a5c7333243e9
+    id: |
+      Minimum dan maksimum tidak melihat pola null, jadi baca juga sampel peta sel demi sel dari GRASS: satu hari per variabel-tahun, dipilih secara acak dengan seed tetap agar eksekusinya dapat diulang.
+  - n: 31
+    en: bb06170accd6
+    id: |
+      Tabel ringkasan, satu baris per variabel. `negative cell-days` penting untuk ketiga variabel yang tidak mungkin negatif (kecepatan angin, radiasi, ET acuan); untuk suhu dalam kelvin, nilai negatif berarti galat satuan. `zero cell-days` menghitung sel daratan dengan nilai tepat nol.
+  - n: 32
+    en: 1c5b8fbb3c96
+    id: |
+      **Lihat dulu sebelum lanjut.** Tabel menyimpan satu minimum dan satu maksimum per variabel untuk seluruh rekaman. Nilai harian di baliknya, yang disimpan pemeriksaan tadi di `daily`, menunjukkan apakah nilai ekstrem itu hanya satu-dua hari yang janggal atau bagian dari sebaran yang normal. Gambar ini menunjukkan sebaran minimum dan maksimum daratan harian untuk setiap variabel dalam satuannya masing-masing. Suhu dalam kelvin seharusnya membentuk pita jauh di atas 0 K (nilai antara sekitar 0 dan 40 berarti derajat Celsius), dan tepi bawah untuk angin, radiasi, dan ET acuan seharusnya pada atau di atas nol. Satu batang yang menyendiri jauh dari yang lain adalah hari yang layak dicari di `daily` sebelum melanjutkan.
+  - n: 33
+    en: 1f25f33249c2
+    id: |
+      Kasus antarvariabel, menurut pemeriksaan dan menurut tahun, beserta kasus terbesarnya:
+  - n: 34
+    en: f71855902db4
+    id: |
+      **Lihat dulu sebelum lanjut.** Di mana kasus-kasus itu berada? Sel ini menghitungnya per sel dari tabel `flags` yang sudah dibuat oleh pemeriksaan tadi, tanpa membaca ulang apa pun, lalu menggambar satu peta per pemeriksaan, masing-masing dengan skala warnanya sendiri. Sel daratan tanpa kasus tampil dengan warna terendah dan laut tetap kosong. Kasus di sebagian besar daratan, atau dalam satu blok bertepi lurus, menandakan kesalahan pemrosesan (variabel yang tertukar, pemotongan yang salah tempat), bukan sifat data. Baris yang dicetak memberikan jumlah sel daratan dengan sedikitnya satu kasus; paragraf setelah gambar membacanya untuk rekaman lengkap.
+  - n: 35
+    en: bbad3c0c5b1e
+    id: |
+      Yang ditunjukkan rekaman lengkap, saat diuji (1979-2025, 19 106 871 sel-hari daratan):
+
+      - **Tmin di atas Tmax** pada 1 992 sel-hari (0.010%), pada 359 hari di 46 dari 47 tahun, di 164 dari 1 113 sel daratan. 1 800 di antaranya jatuh pada Mei sampai Agustus. Median kelebihannya 0.14 K dan yang terbesar 1.49 K (9.9 LS, 119.7 BT, 14 Juli 2014). Jika Anda menjalankan tahun-tahun latihan, tabel Anda menunjukkan 11 kasus pada 2015, yang ditemukan di Bab 2, dan 157 pada 2016.
+      - **Titik embun di atas Tmax** pada 43 sel-hari, pada 17 hari di 15 sel, terbesar 1.89 K (9.6 LS, 124.3 BT, 30 Juni 2022). Checkpoint mencetak proporsi ini sebagai 0.000% karena dibulatkan ke tiga desimal; nilainya sekitar dua per sejuta.
+      - **Nol tepat:** kecepatan angin tepat 0 m s-1 pada 51 sel-hari di 12 sel. Radiasi matahari bernilai 0 pada satu sel-hari, 21 Juni 2013 di 9.8 LS, 124.6 BT; pada hari itu delapan sel di sekitarnya menerima 0.16 sampai 1.63 MJ m-2, dibandingkan 14 sampai 17 MJ m-2 di sel yang sama pada 15-20 Juni; tiga hari berikutnya juga rendah (5.1, 5.8, dan 12.9 MJ m-2).
+
+      Semua ini ada di berkas sumber: kasus-kasus terbesar dibaca lagi dari berkas arsip tahunan asli, dan kasus 2015-2016 sama dengan yang ada di unduhan CDS. Panduan pengguna AgERA5 mendokumentasikan kasus yang berkaitan: di versi 2.0 koreksi bias diterapkan pada Tmin, Tmean, dan Tmax secara terpisah, sehingga Tmean dapat melebihi Tmax ([PUGS](https://confluence.ecmwf.int/x/3FmaE), bagian 5.3). Panduan itu tidak menyebut Tmin atau titik embun di atas Tmax. Nilai-nilai ini dibiarkan apa adanya, tidak dikoreksi. Bab 4 memutuskan bagaimana perhitungan evapotranspirasinya memperlakukan kasus-kasus ini, karena perhitungan itu memakai Tmin, Tmax, titik embun, angin, dan radiasi bersama-sama.
+
+      AgERA5 versi 2.0 juga memiliki artefak terdokumentasi pada kecepatan angin: pola sinusoidal di beberapa titik dataran tinggi ([PUGS, known issues](https://confluence.ecmwf.int/x/3FmaE)). Pemeriksaannya memerlukan data elevasi, yang baru hadir di Bab 4, jadi pemeriksaan itu ditunda sampai di sana.
+  - n: 36
+    en: 914d6ebaf765
+    id: |
+      ## 9. Meninjau rekaman data
+
+      Grafik rata-rata daratan harian setiap variabel, dari tabel `daily` di bagian 8, adalah cara cepat untuk melihat tahun yang rusak, lompatan satuan, atau celah yang tidak diantisipasi oleh pemeriksaan. Ini pemeriksaan kewajaran, bukan analisis.
+
+      **Lihat dulu sebelum lanjut.** Rekaman yang sehat menunjukkan siklus musiman yang sama berulang setiap tahun di setiap panel, tanpa lompatan di awal tahun. Satu tahun penuh pada tingkat yang berbeda, bentangan yang datar, atau panel yang tampak seperti variabel lain berarti impor atau pendaftaran untuk tahun itu keliru, meskipun pemeriksaan di atas lolos.
+  - n: 37
+    en: a03ce14ea8bc
+    id: |
+      ## 10. Checkpoint
+
+      Pemeriksaan ini membaca dari GRASS: dataset dan petanya di `agera5`, satuan dan semantic label pada setiap peta, dan search path milik `ch03`.
+
+      Bab 2 berhenti ketika Tmin lebih dari 0.5 K di atas Tmax. Dalam lebih banyak tahun, kasus tunggal bisa lebih tinggi (0.88 K pada 2016 saat diuji), sehingga besarnya satu kasus tidak dapat membedakan keanehan data dari variabel yang tertukar. Namun, jumlah kasusnya bisa: Tmin dan Tmax yang tertukar, atau Tmax dalam satuan yang salah, akan ditandai di hampir setiap sel-hari daratan. (Galat satuan lainnya ditangkap oleh pemeriksaan satuan di bagian 4.) Checkpoint berhenti jika lebih dari 1% sel-hari ditandai, batas yang dipilih jauh dari kedua keadaan itu, dan mencetak proporsi yang ditemukannya.
+  - n: 38
+    en: ce06973500b6
+    id: |
+      ## Ringkasan
+
+      Yang kini sudah ada:
+
+      - Mapset `agera5`: peta harian `<variable>_YYYYMMDD` untuk `tmax`, `tmin`, `tdew`, `ws10`, `srad`, dan `et0`, masing-masing dengan satuan dan semantic label, terdaftar di enam dataset dengan nama yang sama.
+      - Mapset `ch03`: region-nya, basis data temporalnya sendiri (kosong), dan search path yang mencakup `agera5`.
+      - Di disk: satu NetCDF yang disiapkan per variabel-tahun di `paths.staged`; zip CDS dan berkas hariannya di `paths.downloads/agera5` jika Anda mengunduh; `qc.csv`, `qc_flags.csv`, dan berkas pendaftaran `register_<variable>.txt` di `paths.outputs/ch03`.
+
+      Yang kini dapat Anda lakukan: memperkirakan pekerjaan panjang dari sampel yang diukur, mengimpor data harian bertahun-tahun dalam bentuk yang dapat diperbesar skalanya, mendaftarkannya dengan aman, membacanya dari mapset lain, dan memeriksanya.
+
+      **Sebelum Bab 4**, jika Anda menjalankan tahun-tahun latihan:
+
+      1. Atur `run_full: true` di `config.yml`.
+      2. Mulai ulang kernel.
+      3. Jalankan seluruh bab lagi. Tahun-tahun yang sudah selesai dilewati; waktu dan ruang disk ada di Sekilas.
+
+      **Bab 4** menghitung evapotranspirasi acuan ASCE dari `tmax`, `tmin`, `tdew`, `ws10`, dan `srad`, lalu membandingkannya dengan `et0`.
+
+      ## Pemecahan masalah
+
+      | Gejala | Penyebab | Solusi |
+      |---|---|---|
+      | `AssertionError: no daily files for ...` di bagian 3 | unduhan belum diekstrak | jalankan bagian 2 lebih dulu; bagian itu mengekstrak setiap zip yang dipakainya |
+      | `ValueError: ... inside OneDrive` atau `... not an absolute path` | `paths.staged`, `downloads`, atau `outputs` di `config.yml` | isi dengan folder absolut di luar OneDrive |
+      | `RuntimeError: ... dates are not every day of ...` | berkas yang disiapkan atau unduhan tidak lengkap | hapus berkas itu di `paths.staged` (atau zip-nya) lalu jalankan ulang bagian 2 dan 4 |
+      | Bagian 5 melaporkan peta bernama band yang tertinggal | eksekusi berhenti di antara impor dan ganti nama | jalankan ulang ketiga sel di bagian 5 |
+      | `t.rast.list ... no permission to access mapset` | mapset tidak ada di search path | `g.mapsets operation=add mapset=agera5` (bagian 7) |
+      | `GrassError: Map <...> not found in current mapset` dari `Info` | mengatur satuan pada peta di luar mapset tempat kernel dimulai (bagian 7) | atur satuan sebelum berpindah mapset, atau mulai kernel di mapset itu |
+      | Sel-sel di atas bagian 7 berperilaku aneh saat dijalankan ulang | kernel berada di `ch03` setelah bagian 7 | mulai ulang kernel dan jalankan dari Persiapan |
+      | Anda menghentikan sel yang menjalankan antrean | proses GRASS yang dijalankannya mungkin masih berjalan | mulai ulang kernel dan jalankan ulang hanya setelah tidak ada lagi proses `r.in.gdal` atau `g.rename` (Task Manager), agar dua proses tidak pernah menulis peta yang sama |
+      | Sebuah peta atau dataset terganti tanpa peringatan | `GRASS_OVERWRITE=1` dari `grass.jupyter` | pertahankan baris `GRASS_OVERWRITE = "0"` di sel persiapan |
+      | `Too many open files` dari modul `t.rast.*` | semua peta masukan dibuka sekaligus | atur `file_limit`: saat diuji di Windows, nilai bawaan gagal pada peta ke-52, dan Bab 2 memakai 40 (bagian 6) |
+      | Permintaan CDS gagal di tengah jalan | masalah antrean atau jaringan | jalankan ulang bagian 2; tahun-tahun yang sudah selesai dilewati dan unduhan yang belum selesai dimulai ulang |
+
+      ## Referensi
+
+      - Copernicus Climate Change Service. Agrometeorological indicators from 1979 to present derived from reanalysis (AgERA5). DOI: [10.24381/cds.6c68c9bb](https://doi.org/10.24381/cds.6c68c9bb)
+      - Copernicus Climate Change Service. AgERA5 Product User Guide and Specification: <https://confluence.ecmwf.int/x/3FmaE>
+      - GRASS Development Team. Temporal framework introduction: <https://grass.osgeo.org/grass-stable/manuals/temporalintro.html>
+      - GRASS Development Team. PyGRASS modules: <https://grass.osgeo.org/grass-stable/manuals/libpython/pygrass_modules.html>
+      - GRASS Development Team. grass.jupyter: <https://grass.osgeo.org/grass-stable/manuals/libpython/grass.jupyter.html>
+      - GRASS Development Team. Halaman manual: [r.in.gdal](https://grass.osgeo.org/grass-stable/manuals/r.in.gdal.html), [g.rename](https://grass.osgeo.org/grass-stable/manuals/g.rename.html), [g.remove](https://grass.osgeo.org/grass-stable/manuals/g.remove.html), [g.mapsets](https://grass.osgeo.org/grass-stable/manuals/g.mapsets.html), [t.create](https://grass.osgeo.org/grass-stable/manuals/t.create.html), [t.list](https://grass.osgeo.org/grass-stable/manuals/t.list.html), [t.register](https://grass.osgeo.org/grass-stable/manuals/t.register.html), [t.support](https://grass.osgeo.org/grass-stable/manuals/t.support.html), [t.info](https://grass.osgeo.org/grass-stable/manuals/t.info.html), [t.rast.list](https://grass.osgeo.org/grass-stable/manuals/t.rast.list.html), [t.rast.univar](https://grass.osgeo.org/grass-stable/manuals/t.rast.univar.html), [t.rast.aggregate](https://grass.osgeo.org/grass-stable/manuals/t.rast.aggregate.html)

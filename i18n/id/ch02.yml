@@ -1,0 +1,349 @@
+# Bab 2, edisi Bahasa Indonesia. Build: python tools/build_id.py 2
+# `en` is the sha1[:12] of the English markdown cell; the build stops when it no longer matches.
+chapter: 2
+comments:
+  "# see section 4": "# lihat bagian 4"
+  "# element=\"cell\" means \"look for a raster map\"": "# element=\"cell\" berarti \"cari peta raster\""
+  "# 3.0 x 6.3 degree": "# 3.0 x 6.3 derajat"
+  "# the 0.1 degree cell in the middle of each 3 x 3 block": "# sel 0.1 derajat di tengah setiap blok 3 x 3"
+  "# flags=\"u\": names only, no header line": "# flags=\"u\": hanya nama, tanpa baris header"
+  "# month number": "# nomor bulan"
+  "# no map name: an empty array the size of the region": "# tanpa nama peta: array kosong seukuran region"
+cells:
+  - n: 0
+    en: 22b5aee94969
+    id: |
+      Seri tutorial: **Analisis kekeringan dan musim hujan dengan GRASS dan Python**
+
+      # Bab 2: GRASS untuk Data Iklim
+  - n: 1
+    en: 65896f41204c
+    id: |
+      **Sekilas**
+
+      - **Yang akan Anda bangun:** data satu tahun (2015) suhu maksimum dan minimum harian (Tmax, Tmin) untuk wilayah Nusa Tenggara Timur (NTT) sebagai dua deret waktu GRASS, deret suhu rata-rata harian dalam derajat Celsius beserta rata-rata bulanannya, rata-rata dan maksimum tahunan Tmax, serta sebuah peta.
+      - **Yang Anda perlukan:** Bab 1 sudah selesai (project GRASS `pgca_agera5` dan `.cdsapirc` yang berfungsi).
+      - **Waktu eksekusi:** 540 detik (9 menit) saat diuji dari mapset kosong dengan data yang sudah terunduh, di Windows 11 dengan 8 dari 80 CPU logis terpakai; unduhan satu tahun menambah 452 detik. Dua sel paling lambat, impor satu tahun dan rata-rata harian, masing-masing memakan waktu sekitar 2.5 menit dan ditandai di bawah. Checkpoint mencetak waktu Anda sendiri. Gambar pratinjau setelah setiap langkah menambah sekitar 15 detik; gambar-gambar itu dibuat pada eksekusi berikutnya di mapset yang sudah jadi, sehingga waktu di atas tidak mencakupnya.
+      - **Ruang disk:** saat diuji, sekitar 42 MB unduhan dan sekitar 10 MB di mapset GRASS. Checkpoint mengukur milik Anda.
+      - **Bahasa:** teks diterjemahkan dari edisi bahasa Inggris; kode, keluaran sel, dan label gambar tetap dalam bahasa Inggris (lihat Bab 1).
+  - n: 2
+    en: 5e19e46a6680
+    id: |
+      **Tujuan pembelajaran.** Setelah bab ini Anda dapat:
+
+      1. Mengatur dan memeriksa *computational region*, memperkecil (*zoom*) region ke sub-area tanpa merusak kesejajaran grid, dan memperkirakan akibat resolusi yang lebih kasar terhadap nilai.
+      2. Menulis ekspresi `r.mapcalc` yang mengonversi satuan dan menangani sel null, serta membatasi pekerjaan ke sebagian region dengan *mask*.
+      3. Membangun space-time raster dataset dari peta harian satu tahun dan meringkasnya menurut waktu.
+      4. Menjalankan banyak panggilan modul GRASS yang saling independen secara paralel dengan pygrass, dan mengukur percepatannya dibandingkan loop serial.
+      5. Memindahkan peta kecil antara GRASS dan numpy, dan menyatakan kapan cara itu tepat.
+  - n: 3
+    en: 21b4037b8343
+    id: |
+      ## Persiapan
+
+      Mulai bab ini, setiap bab diawali dengan sel yang sama. `pg.start()` menjalankan langkah-langkah yang diajarkan satu per satu di Bab 1: menyiapkan environment, membuka project, membuat mapset bab ini `ch02` bila perlu, dan mengatur region ke area aktif dari `config.yml`. Seperti di Bab 1, modul pygrass `gis` dan `raster` baru diimpor setelah sesi dimulai; mengimpornya lebih awal gagal saat seri ini diuji.
+
+      Baris terakhir menghapus mask jika eksekusi sebelumnya yang terhenti meninggalkannya dalam keadaan aktif (mask dijelaskan di bagian 5).
+  - n: 4
+    en: 0e26e1b7a669
+    id: |
+      `NPROCS` adalah jumlah modul GRASS yang dijalankan bab ini secara bersamaan. Nilainya dibatasi paling banyak 8, dan waktu yang dikutip di bab ini diukur dengan 8; turunkan jika mesin Anda memiliki lebih sedikit core atau memori yang kecil.
+
+      Tiga fungsi bantu kecil dipakai di seluruh bab:
+
+      - `set_region()` mengatur region dari sebuah kotak berisi tepi-tepinya, dan menolak kotak yang tidak sejajar dengan grid AgERA5.
+      - `read()` membaca sebuah peta di region saat ini ke dalam array numpy dengan `RasterRow` pygrass. Sel null pada peta floating-point menjadi NaN (peta integer memerlukan penanganan tambahan; tidak ada yang dibaca dengan cara ini di sini).
+      - `set_units()` mencatat satuan dan *semantic label* (nama singkat untuk variabel, dijelaskan di bagian 3) pada banyak peta sekaligus, di dalam proses Python ini.
+  - n: 5
+    en: 8c7ca675ae40
+    id: |
+      ## 1. Project, mapset, dan search path
+
+      Sebuah **project** GRASS menyimpan data dalam satu sistem referensi koordinat. Di dalamnya, **mapset** adalah ruang kerja yang terpisah: masing-masing memiliki peta sendiri, region sendiri, dan basis data temporal sendiri, yang mencatat waktu setiap peta dalam sebuah deret waktu ([GRASS projects](https://grass.osgeo.org/grass-stable/manuals/grass_projects.html), [temporal framework](https://grass.osgeo.org/grass-stable/manuals/temporalintro.html)). Seri ini memberi setiap bab mapset-nya sendiri, sehingga menjalankan ulang satu bab tidak dapat menimpa hasil bab lain.
+
+      Anda hanya dapat menulis ke mapset tempat Anda berada, tetapi Anda dapat membaca peta mana pun dalam project yang sama dengan menambahkan `@mapset` pada namanya. Nama tanpa kualifikasi dicari sepanjang **search path**: mapset saat ini lebih dulu, kemudian `PERMANENT`.
+  - n: 6
+    en: caf057f0ea4a
+    id: |
+      Baris terakhir mencetak `False`: `ch01` tidak ada di search path, sehingga nama tanpa kualifikasi tidak ditemukan.
+  - n: 7
+    en: 32286e32bb43
+    id: |
+      ## 2. Ambil data satu tahun
+
+      Bab 1 mengunduh satu hari. Satu permintaan CDS dapat mencakup satu tahun penuh: cantumkan kedua belas bulan dan hari 01 sampai 31, dan CDS melewati tanggal yang tidak ada. Saat bab ini diuji, setiap permintaan menghasilkan zip sekitar 10.6 MB berisi 365 berkas NetCDF harian, dan memakan waktu 2 menit 54 detik (Tmin) dan 4 menit 25 detik (Tmax) dari diterima sampai selesai. Waktu Anda kemungkinan berbeda.
+
+      Fungsi bantu di [`src/pgca/agera5.py`](../src/pgca/agera5.py) membungkus langkah-langkah yang dikerjakan secara manual di Bab 1:
+
+      - `cds_request()` menyusun permintaan (`area` berurutan utara, barat, selatan, timur, seperti sebelumnya);
+      - `download_year()` mengunduh dan mengekstrak, melewati keduanya jika berkasnya sudah ada, dan memeriksa bahwa zip berisi satu berkas per hari;
+      - `daily_sources()` mencantumkan string masukan GDAL dan band yang akan diimpor untuk setiap hari.
+
+      Jika `paths.agera5_archive` di `config.yml` menunjuk ke arsip AgERA5 lokal, `daily_sources()` memakainya dan tidak ada yang diunduh. `config.yml` di repositori menunjuk ke arsip milik penulis: isi dengan `null` kecuali Anda memiliki arsip sendiri (Bab 1, bagian 3.1).
+  - n: 8
+    en: 3b5136ea9b20
+    id: |
+      **Sel berikut mengirim dua permintaan CDS (Tmax, lalu Tmin) atas nama akun Anda,** kecuali berkasnya sudah ada di disk atau Anda memakai arsip lokal. Saat diuji, keduanya memakan waktu sekitar 7.5 menit. Sel ini mencetak saat setiap variabel siap.
+  - n: 9
+    en: 9d9d6206c077
+    id: |
+      ## 3. Impor satu tahun secara paralel
+
+      Mengimpor satu tahun berarti 730 kali menjalankan `r.in.gdal`, satu per variabel per hari, dan tidak ada yang bergantung pada yang lain. pygrass dapat menjalankan panggilan semacam itu secara bersamaan ([pygrass modules](https://grass.osgeo.org/grass-stable/manuals/libpython/pygrass_modules.html)):
+
+      - `Module(..., run_=False)` menyusun panggilan modul tanpa menjalankannya.
+      - `ParallelModuleQueue(nprocs=N)` menjalankan panggilan yang Anda masukkan dengan `put()`, N sekaligus, dan `wait()` menunggu sisanya. Jika sebuah modul gagal, antrean memunculkan `CalledModuleError`.
+  - n: 10
+    en: bba5dc10dcf5
+    id: |
+      Pertama, perbandingan pada 31 hari Tmax yang sama: sekali satu per satu, sekali melalui antrean.
+  - n: 11
+    en: a79d9cb258eb
+    id: |
+      Percepatannya jauh di bawah `NPROCS` kali. Sebagian alasannya ada pada cara kerja antrean: antrean menjalankan modul dalam kelompok berisi `NPROCS` dan menunggu modul paling lambat dalam satu kelompok sebelum memulai kelompok berikutnya (kode sumber pygrass, `ParallelModuleQueue.put`). Urutan kedua eksekusi bukan penyebabnya: menjalankan versi paralel lebih dulu memberikan waktu yang sama saat diuji. Percepatannya juga bergantung pada masukan: dari berkas arsip tahunan hampir 4 kali, dari berkas harian kecil ini antara 2 dan 2.5 kali.
+
+      **Sel berikut mengimpor sisa tahun untuk kedua variabel. Saat diuji, sel ini memakan waktu sekitar 2.5 menit dari berkas harian dan 3.5 menit dari arsip tahunan,** dan tidak mencetak apa pun sampai selesai.
+  - n: 12
+    en: 784068d51d73
+    id: |
+      `r.in.gdal` membiarkan satuan peta baru kosong (saat diuji, `r.info` melaporkan `"none"`). `set_units()` mencatatnya, bersama **semantic label**: nama singkat untuk isi peta (`tmax`, `tmin`), disimpan bersama peta, yang dapat dipakai modul temporal untuk memilih peta dari dataset campuran. Fungsi ini menulis melalui pustaka GRASS di dalam proses Python ini, yang memakan waktu kurang dari satu detik untuk ratusan peta saat diuji; menjalankan `r.support` sekali per peta melakukan pekerjaan yang sama tetapi memulai satu proses setiap kali.
+  - n: 13
+    en: 35efb919628c
+    id: |
+      Terakhir, periksa bahwa setiap peta yang diharapkan ada. Nama yang diharapkan disusun dari daftar hari, sehingga peta sisa dari eksekusi lain tidak dapat menggelembungkan hitungannya.
+  - n: 14
+    en: 161fc8655b26
+    id: |
+      **Lihat dulu sebelum lanjut.** Hitungan hanya mengatakan bahwa peta-peta itu ada, bukan bahwa isinya benar. Sel berikut menggambar tiga hari, yaitu hari pertama, satu di tengah, dan hari terakhir dalam tahun, untuk Tmax (baris atas) dan Tmin (baris bawah) dengan satu skala warna, memakai `pgca.preview` ([`src/pgca/preview.py`](../src/pgca/preview.py)), yang membaca setiap peta di region saat ini dan mencetak satu baris ringkasan per peta.
+
+      Impor yang benar menampilkan pulau-pulau dengan laut kosong (null) di sel yang sama pada setiap panel, nilai dalam kelvin (beberapa ratus, bukan beberapa puluh), dan setiap panel Tmin lebih sejuk daripada panel Tmax di atasnya. Impor yang salah akan menampilkan panel kosong atau bernilai konstan, sebagian daratan yang hilang di salah satu tepi kotak, atau garis pantai yang bergeser, yang berarti sebuah berkas dibaca dengan band atau grid yang salah.
+  - n: 15
+    en: a9ea61ecdae2
+    id: |
+      Periksa baris-baris yang dicetak: setiap peta seharusnya memiliki jumlah sel null yang sama, dan minimum, rerata, serta maksimum Tmin seharusnya berada di bawah nilai Tmax pada hari yang sama.
+  - n: 16
+    en: 8cfafcc9bae3
+    id: |
+      Dua catatan untuk nanti. pygrass juga menyediakan `MultiModule`, yang menjalankan beberapa panggilan berurutan dalam satu slot antrean; seri ini tidak memakainya karena dalam sebuah uji di Windows, `MultiModule` yang gagal membuat `wait()` terus berjalan melewati batas waktu 240 detik, sedangkan `Module` biasa yang gagal berhenti dengan galat. Selain itu, GRASS 8.5 menyertakan `grass.tools`, cara yang lebih baru untuk memanggil modul dari Python; fitur ini masih eksperimental di 8.5 ([manual r.in.gdal](https://grass.osgeo.org/grass-stable/manuals/r.in.gdal.html), bagian Python), sehingga seri ini tidak dibangun di atasnya.
+  - n: 17
+    en: f5053f0eb148
+    id: |
+      ## 4. Region secara mendalam
+
+      Computational region (cakupan dan resolusi) menentukan sel mana yang dibaca dan ditulis oleh sebagian besar modul raster. GRASS menyimpannya sebagai keadaan mapset, bukan sebagai properti sebuah peta. Modul impor adalah pengecualian utama: modul ini membaca berkas sel demi sel kecuali diminta mengikuti region, yang dilakukan oleh `-r` pada `r.in.gdal` ([pengantar raster](https://grass.osgeo.org/grass-stable/manuals/rasterintro.html)).
+
+      `Region()` dari pygrass membaca region saat ini ke dalam sebuah objek. Bab ini membacanya dengan `Region()` dan mengaturnya dengan modul `g.region`, modul yang sama yang akan Anda pakai di command line.
+  - n: 18
+    en: 658a6b44e83a
+    id: |
+      **Memperkecil (zoom).** Kotak `sumba` di `config.yml` mencakup ujung barat kotak NTT dan dipakai untuk pemeriksaan silang di bab selanjutnya. Tepinya juga berakhiran .05 derajat, sehingga zoom ke kotak itu memilih sebagian dari sel-sel yang sama dan tidak ada yang di-resample. Blok `try`/`finally` mengembalikan region NTT meskipun ada langkah yang gagal.
+  - n: 19
+    en: 1ef68c667f01
+    id: |
+      **Mengubah resolusi.** Sebelum menjalankan sel berikut, coba tebak: pada resolusi 0.3 derajat, apakah setiap sel kasar akan berisi rata-rata dari sembilan sel 0.1 derajat yang dicakupnya?
+
+      Tidak. Secara langsung (*on the fly*), GRASS memberi setiap sel region nilai sel data tempat pusat sel region itu jatuh ([pengantar raster](https://grass.osgeo.org/grass-stable/manuals/rasterintro.html)). Untuk rata-rata, `r.resamp.stats` mengagregasi sel secara eksplisit. Kotak yang dipakai di sini berukuran 3.0 kali 6.3 derajat, kelipatan utuh dari sel 0.3 derajat, dan faktor 3 bersifat ganjil, sehingga setiap pusat sel kasar adalah pusat dari satu sel 0.1 derajat. Dengan faktor genap seperti 0.2, pusat sel kasar jatuh di tepi antara sel-sel data dan manual menyebut hasilnya tidak terdefinisi dengan baik.
+
+      Satu detail tentang `read()`: `RasterRow` berjalan di dalam proses Python ini, dan pustaka GRASS menyimpan region yang berlaku saat proses itu pertama kali membaca sebuah peta. `g.region` berjalan sebagai proses terpisah, sehingga `read()` memanggil `Region().set_raster_region()` untuk meneruskan region saat ini; tanpa langkah itu, pembacaan 0.3 derajat di bawah tetap menghasilkan 32 kali 64 sel saat diuji.
+  - n: 20
+    en: cd9929024bbf
+    id: |
+      **Lihat dulu sebelum lanjut.** Ketiga array dari sel di atas masih ada di memori, sehingga sel berikut menggambarnya tanpa membaca GRASS lagi: data 0.1 derajat, pembacaan 0.3 derajat secara langsung, dan rata-rata 0.3 derajat dari `r.resamp.stats`, dengan satu skala warna pada kotak yang sama. Region sudah kembali ke NTT pada saat ini, karena itulah kotak (`ODD`) diberikan sebagai cakupan gambar.
+
+      Yang perlu diperhatikan: panel pembacaan langsung adalah salinan data yang berkotak-kotak, dengan pulau kecil dan sel pesisir hilang setiap kali pusat blok jatuh di laut; panel rata-rata mempertahankan lebih banyak blok pesisir dan tampak lebih halus: rata-rata sebuah blok tidak mungkin lebih hangat daripada sel terhangatnya atau lebih sejuk daripada sel tersejuknya, sehingga maksimum yang dicetak tidak lebih tinggi dan minimumnya tidak lebih rendah daripada milik data. Baris yang dicetak memberikan jumlah sel valid di balik keduanya.
+  - n: 21
+    en: b3f265f51eb1
+    id: |
+      Pada pembacaan langsung (*on the fly*), setiap sel kasar adalah salinan satu sel asli dan delapan sel lainnya diabaikan. `r.resamp.stats` menghasilkan nilai baru. Modul ini juga mengabaikan sel null secara bawaan, sehingga blok pesisir yang memiliki sebagian sel daratan tetap mendapat nilai, dan karena itulah jumlah sel validnya lebih banyak; flag `-n` membuat satu null saja di dalam blok menghasilkan null. Untuk grid iklim, tentukan perilaku mana yang Anda inginkan dan mintalah secara eksplisit, alih-alih membiarkan region yang kasar yang menentukan.
+  - n: 22
+    en: aef23334e3d5
+    id: |
+      ## 5. Aljabar raster dengan r.mapcalc
+
+      `r.mapcalc` mengevaluasi sebuah ekspresi untuk setiap sel di region saat ini dan menulis peta baru ([r.mapcalc](https://grass.osgeo.org/grass-stable/manuals/r.mapcalc.html)). Suhu AgERA5 dalam kelvin (atribut `units` pada berkasnya adalah `K`). Konversi ke derajat Celsius adalah langkah tersendiri yang diberi nama, dan peta barunya mendapat satuannya sendiri.
+
+      `float(...)` mempertahankan hasil dalam presisi tunggal, seperti masukannya. Tanpa itu, pengurangan dengan bilangan desimal seperti 273.15 menghasilkan peta presisi ganda yang ukurannya dua kali lipat, saat diuji.
+  - n: 23
+    en: 40dcff0a38fd
+    id: |
+      **Lihat dulu sebelum lanjut.** Sel berikut menggambar kedua peta baru dalam derajat Celsius dengan satu skala warna. Konversi yang benar mempertahankan pulau-pulau dan laut kosong yang sama seperti peta kelvin, dengan nilai beberapa puluh derajat Celsius; nilai mendekati 300 berarti pengurangannya tidak terjadi, dan nilai di bawah nol di daratan tropis berarti 273.15 dikurangkan dua kali. Tmean adalah rata-rata Tmax dan Tmin, sehingga panel Tmean seharusnya lebih sejuk daripada panel Tmax di setiap sel daratan.
+  - n: 24
+    en: 3ee22568be4c
+    id: |
+      **Sel null.** Sel tempat AgERA5 tidak memiliki nilai bernilai null: 935 dari 2 048 sel NTT, yaitu bagian laut dari kotak (peta di bagian 8 menunjukkan polanya). Di `r.mapcalc`, aritmetika apa pun yang melibatkan null menghasilkan null, dan karena itulah peta hasil konversi memiliki jumlah null yang sama dengan masukannya. `isnull()` menguji null, `null()` membuat null, dan `if(condition, a, b)` memilih di antara nilai-nilai.
+
+      Dua contoh pemakaian di bawah. Yang pertama memeriksa bahwa Tmax dan Tmin bernilai null di sel yang sama: membandingkan dua hasil `isnull()` menghasilkan 0 atau 1, tidak pernah null, sehingga jumlahnya menghitung ketidakcocokan. Yang kedua menunjukkan mengapa mengisi null dengan nol adalah kesalahan: nol-nol itu masuk ke setiap statistik.
+  - n: 25
+    en: 67bca1a03616
+    id: |
+      **Lihat dulu sebelum lanjut.** Hitungan ketidakcocokan adalah satu angka, dan nol adalah yang Anda harapkan. Peta yang diisi nol lebih mudah dinilai sebagai histogram: sel berikut membaca peta Tmax asli dan peta yang diisi nol, lalu memplot nilainya pada bin yang sama. Nilai asli membentuk satu kelompok sempit dalam rentang suhu udara nyata dalam kelvin. Peta yang diisi nol menambahkan kelompok kedua di 0 K, satu nilai per sel laut, jauh dari suhu apa pun yang mungkin terjadi; rerata yang dicetak adalah rerata dari sel di atas, yang tertarik turun oleh nol-nol itu. Statistik apa pun yang dihitung dari peta seperti itu salah, jadi biarkan null tetap null.
+  - n: 26
+    en: 8031222cda06
+    id: |
+      **Mask.** Region selalu berbentuk persegi panjang. Sebuah **mask** membatasi modul ke sebagian selnya: selama mask aktif, sel di luarnya terbaca sebagai null. `r.mask` membuat mask dari sebuah peta raster (setiap sel yang tidak null berada di dalam), `r.mask -r` menghapusnya, dan `r.mask.status` melaporkan apakah ada mask yang aktif ([r.mask](https://grass.osgeo.org/grass-stable/manuals/r.mask.html)). Mask tetap aktif sampai Anda menghapusnya, sehingga sel di bawah menghapusnya di dalam `finally`.
+
+      Mask dibangun dari koordinat sel: `x()` dan `y()` mengembalikan pusat sel yang sedang diproses, sehingga ekspresinya mempertahankan sel-sel yang pusatnya berada di dalam kotak Sumba. Mask ke Sumba di dalam region NTT seharusnya memberikan statistik yang sama dengan zoom region ke Sumba (`zoom`, dari bagian 4).
+  - n: 27
+    en: f2c07e930c9f
+    id: |
+      **Lihat dulu sebelum lanjut.** Mask sudah tidak aktif lagi, sehingga sel berikut tidak mengaktifkannya kembali. Sel ini membaca `sumba_mask` dan Tmax hari itu lalu menerapkan mask di numpy, yang menunjukkan apa yang dilihat modul selama mask aktif: peta NTT lengkap di kiri, dan di kanan hanya sel daratan di dalam kotak Sumba, selebihnya null. Jika panel kanan menampilkan sel di luar kotak, atau tidak ada sel sama sekali, ekspresi `x()` / `y()` salah. Pada baris kedua yang dicetak, jumlah sel dikurangi null seharusnya sama dengan `n` yang dicetak di atas untuk statistik dengan mask.
+  - n: 28
+    en: 2a91b3aee8cb
+    id: |
+      ## 6. Temporal framework
+
+      Sebuah **space-time raster dataset** (STRDS) adalah daftar peta raster yang bernama dan berurutan, masing-masing dengan waktu berlaku yang disimpan di basis data temporal mapset. Modul temporal (`t.*`) kemudian bekerja pada seluruh deret sekaligus ([temporal framework](https://grass.osgeo.org/grass-stable/manuals/temporalintro.html)).
+
+      Setiap peta harian didaftarkan dengan interval yang eksplisit, dari awal harinya sampai awal hari berikutnya. Nama dan interval dimasukkan ke berkas teks, satu peta per baris dengan format `name|start|end`, yang dibaca `t.register` dengan `file=`: satu berkas alih-alih 365 nama di command line. Setiap nama membawa `@mapset`; manual mencatat bahwa nama yang lengkap kualifikasinya didaftarkan lebih cepat, dan saat diuji kira-kira empat kali lebih cepat daripada nama tanpa kualifikasi. Dengan cap waktu di dalam berkas, opsi `increment` dan flag `-i` yang dipakai di Bab 1 tidak berlaku ([t.register](https://grass.osgeo.org/grass-stable/manuals/t.register.html)).
+
+      `semantictype` pada `t.create` menggambarkan dataset secara keseluruhan (di sini maksimum atau minimum harian); ini terpisah dari semantic label pada setiap peta.
+
+      **Saat diuji, sel berikut memakan waktu kurang dari satu menit.**
+  - n: 29
+    en: cb8bd828ab56
+    id: |
+      **Granularitas** adalah langkah waktu yang cocok untuk setiap interval dalam dataset: di sini 1 hari. `t.rast.list` menampilkan peta-peta menurut urutan waktu; `format="json"` mengembalikan keluaran yang dapat langsung dibaca Python, dan kolom `min` dan `max` berasal dari basis data temporal.
+  - n: 30
+    en: 798cf9f65c35
+    id: |
+      **Aljabar menurut waktu.** `t.rast.mapcalc` menjalankan ekspresi `r.mapcalc` untuk setiap langkah waktu dan mendaftarkan hasilnya sebagai dataset baru ([t.rast.mapcalc](https://grass.osgeo.org/grass-stable/manuals/t.rast.mapcalc.html)). Di dalam ekspresi, nama dataset mewakili peta dataset itu pada langkah waktu yang sedang diproses; peta dipasangkan berdasarkan waktu yang sama secara bawaan. Di sini: suhu rata-rata harian dalam derajat Celsius untuk satu tahun penuh. `nprocs` memungkinkan modul menjalankan panggilan `r.mapcalc`-nya sendiri secara paralel, sehingga tidak perlu antrean.
+
+      Tiga hal yang perlu diketahui, semuanya terlihat saat bab ini diuji:
+
+      - Peta baru diberi nomor menurut posisi (`tmean_c_day_001` untuk peta pertama, dengan angka nol di depan sesuai jumlah peta), bukan dinamai menurut tanggal.
+      - Peta dan dataset baru menyalin semantic label dan semantic type dari masukan pertama (`tmax`, `max`). Sel ini mengatur satuan dan label yang benar pada peta-peta itu, lalu menjalankan `t.support -m`, yang memuat ulang metadata peta ke basis data temporal, dengan `semantictype="mean"`.
+      - Menimpa peta yang sudah terdaftar tidak memperbarui basis data temporal sampai `t.support -m` dijalankan.
+
+      **Saat diuji, sel berikut memakan waktu sekitar 2.5 menit.**
+  - n: 31
+    en: 02a5fede8d08
+    id: |
+      GRASS juga memiliki `t.rast.algebra`, bahasa yang lebih kaya dengan operator temporal seperti menggeser deret dalam waktu atau membandingkan langkah-langkah yang bertetangga ([t.rast.algebra](https://grass.osgeo.org/grass-stable/manuals/t.rast.algebra.html)). Seri ini tidak memakainya.
+
+      **Agregasi menurut waktu.** `t.rast.aggregate` mengelompokkan peta ke dalam langkah waktu yang lebih kasar dan meringkas setiap kelompok, di sini rata-rata bulanan ([t.rast.aggregate](https://grass.osgeo.org/grass-stable/manuals/t.rast.aggregate.html)). `sampling="contains"` (nilai bawaan, ditulis eksplisit) mengambil peta harian yang intervalnya berada di dalam setiap bulan, dan `suffix="gran"` menamai keluaran menurut bulan.
+
+      `file_limit` penting di Windows. Pekerjaannya dilakukan oleh `r.series`, yang secara bawaan membuka semua peta masukan sekaligus; saat diuji di Windows, hal itu gagal dengan "Too many open files" pada peta ke-52. Di atas `file_limit` peta, modul temporal meminta `r.series` membuka ulang peta sesuai kebutuhan, yang lebih lambat tetapi menghindari batas itu ([r.series](https://grass.osgeo.org/grass-stable/manuals/r.series.html)). Bab ini mengaturnya ke 40, di bawah titik kegagalan tadi. Di Linux dan macOS batas sistem operasi biasanya lebih tinggi; 40 tetap berfungsi di sana, hanya lebih lambat.
+  - n: 32
+    en: 180c8c4cf5d2
+    id: |
+      **Lihat dulu sebelum lanjut.** Tabel memberikan sel terendah dan tertinggi setiap bulan; peta menunjukkan letaknya. Sel berikut menggambar empat dari dua belas rata-rata bulanan (Januari, April, Juli, Oktober) dengan satu skala warna. Seharusnya terlihat laut kosong yang sama seperti peta harian, nilai dalam derajat Celsius, dan sel-sel yang lebih sejuk dan lebih hangat di tempat yang sama dari bulan ke bulan, dengan seluruh peta bergeser lebih sejuk atau lebih hangat bersama-sama. Panel Juli seharusnya tampak paling sejuk di antara keempatnya, seperti yang ditunjukkan kolom `min` dan `max` di tabel. Bulan yang tampak seperti salinan bulan lain, atau panel dengan sel daratan yang jauh lebih sedikit, menandakan agregasi memilih peta harian yang salah.
+  - n: 33
+    en: 2957ed28c901
+    id: |
+      **Ringkasan seluruh deret.** `t.rast.series` meringkas sebuah dataset menjadi satu peta per metode ([t.rast.series](https://grass.osgeo.org/grass-stable/manuals/t.rast.series.html)). Modul ini dijalankan pada dataset Tmax dalam kelvin karena hasilnya adalah ringkasan dari nilai maksimum harian mentah; hasilnya dikonversi sesudahnya. Flag `-t` membuat keluaran tanpa cap waktu, karena keluaran itu bukan bagian dari deret waktu mana pun.
+
+      Dua detail:
+      - Parameter pygrass yang menerima beberapa nilai membutuhkan list Python. String yang digabung dengan koma seperti `"average,maximum"` ditolak.
+      - `max_raster` memberikan posisi nilai maksimum dalam deret, dihitung mulai dari 0 ([r.series](https://grass.osgeo.org/grass-stable/manuals/r.series.html)). Karena deret ini dimulai pada 1 Januari dan tidak berlubang (bagian 3 sudah memeriksanya), menambahkan 1 menghasilkan urutan hari dalam tahun.
+
+      **Saat diuji, sel berikut memakan waktu sekitar setengah menit.**
+  - n: 34
+    en: 6e3c038717a1
+    id: |
+      Hari dengan Tmax terpanas rata-rata jatuh di akhir tahun; bagian 7 mencari bulan terhangat per sel dari rata-rata harian, yang memberikan pemeriksaan untuk hal ini.
+
+      **Lihat dulu sebelum lanjut.** Rata-rata atas sel menyembunyikan di mana hari-hari terpanas jatuh. Sel berikut menggambar `tmax_2015_maxday` dengan skala warna siklik, yang memberi 1 Januari dan 31 Desember warna yang hampir sama, sehingga sel yang hari terpanasnya di awal Januari tidak tampak seperti pencilan di samping sel yang hari terpanasnya di akhir Desember. Sebagian besar daratan seharusnya berwarna bulan-bulan terakhir tahun itu, seperti yang disiratkan rata-rata hari yang dicetak di atas, dengan beberapa sel di bulan lain dan laut kosong; baris yang dicetak mengulang hari minimum, rerata, dan maksimum dari sel di atas. Nilai di luar 1 sampai 365 berarti langkah `+ 1` atau keluaran `max_raster` salah.
+  - n: 35
+    en: 0bf328e52136
+    id: |
+      **Statistik menurut waktu.** `t.rast.univar` menghitung statistik area untuk setiap peta dalam sebuah dataset dan mengembalikan tabel: di sini, rata-rata daratan NTT dari suhu rata-rata harian untuk setiap hari dalam tahun ([t.rast.univar](https://grass.osgeo.org/grass-stable/manuals/t.rast.univar.html)). Sel ini menggambar rata-rata itu sebagai garis dan mencetak tabel ringkasan statistik harian.
+
+      **Lihat dulu sebelum lanjut.** Garisnya seharusnya mengikuti tabel bulanan di atas: lebih rendah di pertengahan tahun, lebih tinggi menjelang akhir tahun, tanpa celah. Satu hari yang sekitar 273 derajat di atas hari lainnya berarti ada peta kelvin yang terselip ke dalam deret; bentangan datar berisi nilai yang identik berarti satu peta terdaftar untuk beberapa hari.
+  - n: 36
+    en: 5f269bfc59ff
+    id: |
+      `non_null_cells` sama pada setiap hari, yaitu jumlah sel daratan: tidak ada mask yang aktif dan tidak ada hari dengan nilai daratan yang hilang. Bab 7 memakai `t.rast.accumulate`, yang menghitung jumlah kumulatif (*running sum*) dari sebuah deret, untuk menjumlahkan curah hujan harian ([t.rast.accumulate](https://grass.osgeo.org/grass-stable/manuals/t.rast.accumulate.html)).
+  - n: 37
+    en: 8e96c168523b
+    id: |
+      ## 7. GRASS dan numpy
+
+      `grass.script.array` membaca seluruh peta pada region saat ini ke dalam array numpy, dan menulis array kembali sebagai peta ([grass.script](https://grass.osgeo.org/grass-stable/manuals/libpython/grass.script.html)). Satu jebakan: secara bawaan, sel null dibaca sebagai **0**, bukan NaN. Berikan `null="nan"`.
+  - n: 38
+    en: 6d090c5a56f6
+    id: |
+      Contoh yang ringkas di numpy: bulan terhangat tahun 2015 di setiap sel. Kemudian cara GRASS, `t.rast.series` dengan `max_raster` pada dataset bulanan, dan pemeriksaan bahwa keduanya sama.
+  - n: 39
+    en: 555a3f16f5ce
+    id: |
+      **Lihat dulu sebelum lanjut.** Hitungan di atas mengatakan berapa banyak sel yang jatuh di setiap bulan, bukan di mana. Sel berikut menggambar hasil numpy `warmest`, yang masih ada di memori, dengan satu warna per bulan yang muncul; karena peta GRASS sama di setiap sel daratan, gambarnya akan tampak sama. Laut seharusnya kosong dan daratan terbagi terutama di antara dua bulan terakhir tahun itu, seperti yang ditunjukkan hitungannya; peta memperlihatkan apakah kedua bulan itu membagi pulau-pulau menjadi wilayah-wilayah atau berselang-seling dari sel ke sel. Peta yang hanya berisi satu bulan di mana-mana, atau bulan 1 di setiap sel laut, berarti penanganan NaN di atas keliru.
+  - n: 40
+    en: 0b2de4094dac
+    id: |
+      Bandingkan dengan rata-rata hari Tmax terpanas di bagian 6: keduanya menunjuk ke akhir tahun untuk sebagian besar sel daratan.
+
+      Kapan memakai yang mana:
+
+      - **numpy** praktis untuk area kecil dan untuk operasi yang tidak memiliki modul GRASS. Setiap pembacaan `garray` menjalankan sebuah modul GRASS dan menyimpan seluruh peta di memori; sel di atas mencetak berapa lama 12 pembacaan berlangsung.
+      - **Modul GRASS** memproses peta baris demi baris tanpa memuatnya utuh ([r.mapcalc](https://grass.osgeo.org/grass-stable/manuals/r.mapcalc.html)), beberapa modul `t.*` menerima `nprocs`, dan hasilnya membawa riwayat, satuan, dan cap waktunya (Anda mengatur satuan dengan `set_units()` dan waktu dengan `t.register`). Untuk rekaman lengkap 1979-2025, 17 167 peta per variabel, tetaplah di GRASS.
+  - n: 41
+    en: 2dca61d120f7
+    id: |
+      ## 8. Menampilkan peta
+
+      `grass.jupyter.Map` menggambar peta dengan modul tampilan GRASS dan menampilkan gambarnya di notebook ([grass.jupyter](https://grass.osgeo.org/grass-stable/manuals/libpython/grass.jupyter.html)). Tabel warna `celsius` dibuat untuk derajat Celsius, sehingga tabel itu diterapkan pada peta hasil konversi, bukan pada peta kelvin. Saat diuji, peta pertama yang digambar pada pengaturan baru memakan waktu 47 detik dan peta-peta berikutnya sekitar 1 detik.
+
+      `grass.jupyter` juga memiliki `TimeSeriesMap` untuk menelusuri sebuah dataset langkah demi langkah; fitur ini ditandai eksperimental dan tidak dipakai di seri ini.
+  - n: 42
+    en: f1bc530c7715
+    id: |
+      **Lihat dulu sebelum lanjut.** Ini adalah jenis pemeriksaan yang sama dengan gambar-gambar `pgca.preview`, tetapi digambar oleh GRASS sendiri. Laut seharusnya kosong, legenda dalam derajat Celsius seharusnya mencakup minimum dan maksimum yang dicetak untuk `tmax_2015_mean_c` di bagian 6, dan warnanya seharusnya berasal dari tabel `celsius`. Legenda yang mencapai sekitar 300 berarti yang digambar adalah peta kelvin.
+  - n: 43
+    en: "02367198c942"
+    id: |
+      ## 9. Pemeriksaan data: Tmin terhadap Tmax
+
+      Suhu minimum harian seharusnya tidak melebihi suhu maksimum harian. Sel di bawah membandingkan keduanya untuk setiap sel daratan dan setiap hari. Saat bab ini diuji, Tmin berada di atas Tmax pada 11 dari 406 245 sel-hari daratan, paling banyak 0.16 K: enam sel bertetangga di sekitar 10.4-10.5 LS, 120.3-120.5 BT pada tiga hari di bulan Juni dan Juli 2015. Nilai yang sama terdapat di berkas CDS dan di salinan arsip lokal, sehingga nilai itu berasal dari AgERA5, bukan dari proses impor. Penyebabnya tidak didokumentasikan di sumber-sumber yang dibaca untuk seri ini.
+
+      Kasus kecil seperti ini adalah sifat data yang perlu diketahui, bukan galat yang harus diperbaiki di sini. Tmin di atas Tmax lebih dari 0.5 K adalah hal yang berbeda: itu menandakan variabel yang tertukar atau galat satuan, dan checkpoint akan berhenti karenanya.
+  - n: 44
+    en: cf24db4d5bb7
+    id: |
+      **Lihat dulu sebelum lanjut.** Baris yang dicetak mengatakan berapa banyak sel-hari dan seberapa besar selisihnya; sel berikut menunjukkan di mana, dari array `tmax_minus_tmin` yang sudah ada di memori, tanpa membaca ulang 730 peta. Peta pertama menghitung jumlah hari per sel dengan Tmin di atas Tmax: hampir seluruh daratan seharusnya berada di kelas 0, dengan sedikit sel lainnya berkumpul di dekat lokasi yang disebut di awal bagian ini. Peta kedua adalah selisih Tmax dikurangi Tmin harian terkecil dalam tahun itu di setiap sel, dalam kelvin: secara definisi, nilainya negatif tepat di sel-sel yang bukan nol pada peta pertama, dan nol atau lebih di semua daratan lainnya. Peta pertama dengan banyak sel bukan nol yang tersebar di pulau-pulau, atau peta kedua yang negatif hampir di mana-mana, menandakan variabel yang tertukar.
+  - n: 45
+    en: 27f4e9c1039c
+    id: |
+      ## 10. Checkpoint
+
+      Pemeriksaan ini membaca datanya langsung dari GRASS, kecuali pemeriksaan Tmin, yang memakai bagian 9. Batas untuk rata-rata harian, -50 dan 60 degC, sengaja dibuat longgar: nilai mendekati 300 berarti ada peta kelvin yang lolos, dan batas ini menangkap hal itu, bukan cuaca yang tidak lazim.
+  - n: 46
+    en: c2fb3853ad14
+    id: |
+      ## Ringkasan
+
+      Yang kini ada di mapset `ch02`:
+
+      - Peta harian `tmax_YYYYMMDD` dan `tmin_YYYYMMDD` untuk 2015, dalam kelvin dengan satuan dan semantic label, terdaftar di dataset `tmax_2015` dan `tmin_2015`.
+      - `tmean_c_2015`: suhu rata-rata harian dalam derajat Celsius (peta `tmean_c_day_001` sampai `_365`), dibuat dengan `t.rast.mapcalc`, dan `tmean_c_2015_monthly`, rata-rata bulanannya (peta `tmean_c_mon_2015_01` sampai `_12`).
+      - Ringkasan tahunan Tmax: `tmax_2015_mean_c`, `tmax_2015_max_c`, `tmax_2015_maxday`, dan bulan terhangat per sel (`warmest_month_np`, `warmest_month_pos`).
+      - Peta latihan dari bagian 4 dan 5 (`tmax_avg_0p3`, `tmax_c_20150101`, `tmean_c_20150101`, `null_mismatch`, `tmax_zero_filled`, `sumba_mask`).
+
+      Di disk: zip dan berkas harian yang diunduh di `paths.downloads/ch02` (kecuali Anda memakai arsip lokal), dan berkas pendaftaran di `paths.outputs/ch02`.
+
+      Yang kini dapat Anda lakukan: mengatur dan melakukan zoom pada region tanpa keluar dari grid, mengonversi satuan dan menangani null di `r.mapcalc`, memakai mask, membangun dan meringkas deret waktu, serta menjalankan impor secara paralel.
+
+      **Bab 3** menerapkan pola impor ini pada keenam variabel AgERA5 untuk 1979-2025, dengan pemeriksaan kualitas, di satu mapset `agera5`. Bab-bab berikutnya tidak membaca dari `ch02`.
+
+      ## Pemecahan masalah
+
+      | Gejala | Penyebab | Solusi |
+      |---|---|---|
+      | `ValueError: The parameter <method>, must be one of ...` | beberapa nilai diberikan sebagai satu string yang digabung dengan koma | berikan list Python (bagian 6) |
+      | Bagian 3 melaporkan peta yang hilang | sebagian impor dalam antrean gagal | jalankan ulang sel impor, lalu bagian 3 sampai 6: peta yang diimpor ulang perlu didaftarkan ulang |
+      | Statistik memasukkan nol di tempat yang seharusnya laut | `garray.array()` membaca null sebagai 0 | berikan `null="nan"` (bagian 7) |
+      | Hasil hanya mencakup Sumba | mask masih aktif | jalankan ulang sel persiapan, yang menghapusnya |
+      | Hasil kasar padahal Anda mengharapkan 32 kali 64 sel | region tertinggal pada resolusi yang lebih kasar | `set_region(AOI)` |
+      | Pembacaan `RasterRow` berukuran salah setelah `g.region` | region di dalam proses belum diperbarui | `Region().set_raster_region()` sebelum membaca (bagian 4) |
+      | `Too many open files` dari `t.rast.series` atau `t.rast.aggregate` | semua peta masukan dibuka sekaligus | atur `file_limit` di bawah 50 (bagian 6) |
+      | `gj.Map` pertama memakan waktu hampir satu menit | gambar pertama pada pengaturan baru | tunggu; peta-peta berikutnya cepat |
+
+      ## Referensi
+
+      - Copernicus Climate Change Service. Agrometeorological indicators from 1979 to present derived from reanalysis (AgERA5). DOI: [10.24381/cds.6c68c9bb](https://doi.org/10.24381/cds.6c68c9bb)
+      - GRASS Development Team. GRASS projects: <https://grass.osgeo.org/grass-stable/manuals/grass_projects.html>
+      - GRASS Development Team. Raster introduction: <https://grass.osgeo.org/grass-stable/manuals/rasterintro.html>
+      - GRASS Development Team. Temporal framework introduction: <https://grass.osgeo.org/grass-stable/manuals/temporalintro.html>
+      - GRASS Development Team. PyGRASS modules: <https://grass.osgeo.org/grass-stable/manuals/libpython/pygrass_modules.html>
+      - GRASS Development Team. grass.script: <https://grass.osgeo.org/grass-stable/manuals/libpython/grass.script.html>
+      - GRASS Development Team. grass.jupyter: <https://grass.osgeo.org/grass-stable/manuals/libpython/grass.jupyter.html>
+      - GRASS Development Team. Halaman manual: [r.in.gdal](https://grass.osgeo.org/grass-stable/manuals/r.in.gdal.html), [r.mapcalc](https://grass.osgeo.org/grass-stable/manuals/r.mapcalc.html), [r.mask](https://grass.osgeo.org/grass-stable/manuals/r.mask.html), [r.resamp.stats](https://grass.osgeo.org/grass-stable/manuals/r.resamp.stats.html), [r.series](https://grass.osgeo.org/grass-stable/manuals/r.series.html), [t.register](https://grass.osgeo.org/grass-stable/manuals/t.register.html), [t.rast.mapcalc](https://grass.osgeo.org/grass-stable/manuals/t.rast.mapcalc.html), [t.rast.algebra](https://grass.osgeo.org/grass-stable/manuals/t.rast.algebra.html), [t.rast.aggregate](https://grass.osgeo.org/grass-stable/manuals/t.rast.aggregate.html), [t.rast.series](https://grass.osgeo.org/grass-stable/manuals/t.rast.series.html), [t.rast.univar](https://grass.osgeo.org/grass-stable/manuals/t.rast.univar.html), [t.rast.accumulate](https://grass.osgeo.org/grass-stable/manuals/t.rast.accumulate.html)

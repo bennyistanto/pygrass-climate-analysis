@@ -1,0 +1,367 @@
+# Bab 4, edisi Bahasa Indonesia. Build: python tools/build_id.py 4
+# `en` is the sha1[:12] of the English markdown cell; the build stops when it no longer matches.
+chapter: 4
+comments:
+  "# inputs from Chapter 3": "# masukan dari Bab 3"
+  "# this chapter's maps": "# peta-peta bab ini"
+  "# closes the file and writes the VRT": "# menutup berkas dan menulis VRT"
+  "# at = bottom, top, left, right in % of the frame": "# at = bawah, atas, kiri, kanan dalam % bingkai"
+  "# a land cell on Timor": "# sebuah sel daratan di Timor"
+  "# last: units mark the map as finished": "# terakhir: satuan menandai peta sudah selesai"
+  "# fixed seed: the same random sample every run": "# seed tetap: sampel acak yang sama di setiap eksekusi"
+  "# five largest differences of the year": "# lima selisih terbesar dalam tahun itu"
+cells:
+  - n: 0
+    en: 1dd780c46f5f
+    id: |
+      Seri tutorial: **Analisis kekeringan dan musim hujan dengan GRASS dan Python**
+
+      # Bab 4: Evapotranspirasi Acuan di GRASS
+  - n: 1
+    en: 1b3eb272edf6
+    id: |
+      **Sekilas**
+
+      - **Yang akan Anda bangun:** peta elevasi pada grid AgERA5 dari DEM publik; evapotranspirasi acuan terstandar ASCE harian (mm per hari) untuk setiap hari, bagi dua tanaman acuan: rumput pendek (ETos, deret waktu GRASS `etos`), yang dibandingkan sel demi sel dengan evapotranspirasi acuan yang disediakan AgERA5 (`et0`, Bab 3), dan alfalfa tinggi (ETrs, deret waktu `etrs`), yang dipakai EDDI di Bab 5.
+      - **Dua ukuran:** tahun-tahun latihan 2015 dan 2016 secara bawaan; dengan `run_full: true` di `config.yml`, 1979-2025. Bab 5 membutuhkan rekaman lengkap.
+      - **Yang Anda perlukan:** Bab 3 yang sudah dijalankan untuk setidaknya tahun-tahun yang sama (mapset `agera5`, dan berkas-berkas yang disiapkannya di `paths.staged`), serta koneksi internet untuk tile DEM (32 MB untuk NTT saat diuji). Tidak perlu akun.
+      - **Waktu dan ruang disk:** saat diuji di Windows 11 dengan 8 dari 80 CPU logis terpakai, tahun-tahun latihan memakan waktu 209 detik dan rekaman lengkap 2 898 detik, sekitar 48 menit, termasuk gambar pratinjau. Dalam eksekusi lengkap, ETos memerlukan 1 016 detik untuk dihitung dan 260 detik untuk didaftarkan, membaca kembali ETos dan et0 untuk perbandingan 727 detik, dan ETrs 652 detik dari perhitungan sampai pendaftaran. Waktu bervariasi antareksekusi: eksekusi lengkap sebelumnya di mesin yang sama menghitung ETos dalam 461 detik dan membaca data perbandingan dalam 158 detik. Rekaman lengkap menghasilkan 446 627 berkas dan 317 MB di mapset `ch04`; tahun-tahun latihan 35 MB. Keluaran yang ditampilkan berasal dari eksekusi lengkap; checkpoint mencetak waktu dan ruang disk Anda sendiri.
+      - **Bahasa:** teks diterjemahkan dari edisi bahasa Inggris; kode, keluaran sel, dan label gambar tetap dalam bahasa Inggris (lihat Bab 1). Kutipan dari sumber dibiarkan dalam bahasa aslinya.
+  - n: 2
+    en: 03db967b1ae4
+    id: |
+      **Tujuan pembelajaran.** Setelah bab ini Anda dapat:
+
+      1. Mendapatkan DEM untuk area mana pun tanpa akun, dan membawanya ke grid kasar dengan benar: laut sebagai 0 m, rata-rata di setiap sel, tepi pada grid.
+      2. Menulis rumus fisis bertahap sebagai peta-peta r.mapcalc bernama yang bersatuan, kemudian sebagai satu ekspresi, dan memeriksanya terhadap contoh perhitungan yang diterbitkan.
+      3. Menjalankan sebuah rumus untuk setiap hari dalam rekaman panjang dengan cepat, dan menjelaskan mengapa cara-cara yang tampak jelas justru lebih lambat.
+      4. Membandingkan dua produk sel demi sel dan menguji pengaturan dan masukan mana yang menjelaskan perbedaannya.
+      5. Memutuskan, dan menyatakan, bagaimana sebuah rumus memperlakukan masukan yang janggal secara fisik.
+  - n: 3
+    en: 4a84e7dfd982
+    id: |
+      ## Persiapan
+
+      Bab ini menulis ke mapset-nya sendiri, `ch04`, dan membaca masukan AgERA5 dari `agera5` (Bab 3). Kernel dimulai di `ch04`, karena pygrass hanya menulis di dalam proses ke mapset tempat kernel dimulai (Bab 3, bagian 7). `pg.start` juga mengatur region ke area dengan resolusi 0.1 derajat, seperti di Bab 3; tidak ada bagian bab ini yang mengubahnya. Tiga baris di sel ini mengatur nilai bawaan:
+
+      - `GRASS_OVERWRITE=0` membatalkan bawaan `grass.jupyter` yang mengizinkan overwrite untuk segalanya, seperti di Bab 3.
+      - `g.mapsets operation=add` menaruh `agera5` di search path, sehingga `tmax@agera5` dan dataset temporal di sana dapat dibaca.
+      - `g.gisenv set=NPROCS=1` mengatur berapa thread yang dipakai tool GRASS yang memiliki opsi `nprocs` bila Anda tidak mengaturnya. Bagian 5 menjelaskan mengapa satu adalah pilihan yang tepat di sini. Pengaturan ini hanya berlaku untuk sesi ini.
+
+      `N_PARALLEL` adalah hal yang berbeda: berapa banyak proses GRASS yang dijalankan notebook ini secara bersamaan.
+  - n: 4
+    en: 7b213d3eae1e
+    id: |
+      Fungsi bantu dan pemeriksaan masukan.
+
+      - `days_of()` mencantumkan hari-hari dalam satu tahun.
+      - `inputs_for()` memberikan nama kelima peta masukan untuk satu hari, lengkap dengan mapset-nya.
+      - `done()` mencantumkan peta harian bab ini (`<prefix>_YYYYMMDD`) yang sudah selesai, yang ditandai bagian 5 dengan mengatur satuan paling akhir, seperti di Bab 3.
+      - `LAT` menyimpan lintang pusat sel di setiap baris, untuk perhitungan numpy nanti.
+
+      Pemeriksaan ini membaca periode setiap dataset masukan dengan satu panggilan `t.list`. Pemisahnya disebut dengan nama (`pipe`), bukan diketik sebagai `|`, yang di Windows diperlakukan sebagai pipe command line.
+  - n: 5
+    en: 41d6c3b83a55
+    id: |
+      ## 1. Mengapa menghitung evapotranspirasi acuan sendiri
+
+      Evapotranspirasi acuan adalah evapotranspirasi dari permukaan acuan berupa rumput hipotetis yang cukup air pada kondisi cuaca hari itu ([FAO-56 bab 2](https://www.fao.org/4/x0490e/x0490e06.htm)): ukuran seberapa kuat udara menarik air dari tanah. EDDI, di Bab 5, memeringkatnya terhadap riwayatnya sendiri. AgERA5 sudah menyediakannya: dataset `et0` dari Bab 3, "Calculated using the Penman-Monteith method as described by the FAO56 guidelines" ([ringkasan AgERA5](https://cds.climate.copernicus.eu/datasets/sis-agrometeorological-indicators?tab=overview)). Deskripsi algoritma AgERA5 (ATBD) menyatakan bahwa rutinnya diturunkan dari pustaka model tanaman PCSE, dalam bentuk tervektorisasi ([ATBD](https://confluence.ecmwf.int/spaces/CKB/pages/278550984), bagian 4.5).
+
+      Mengapa menghitungnya lagi:
+
+      - **EDDI didefinisikan dengan persamaan terstandar ASCE**, yang menurut panduan penggunanya identik dengan bentuk FAO-56 pada langkah waktu harian ([EDDI User Guide](https://psl.noaa.gov/eddi/pdf/EDDI_UserGuide_v1.0.pdf), hlm. 15). Bab ini menghitung persamaan itu, sehingga Bab 5 tahu persis apa yang diperingkatnya. EDDI milik NOAA memakai tanaman acuan tinggi dari persamaan itu (bagian 8).
+      - **Metodenya menjadi milik Anda untuk diubah**: tanaman acuan (rumput pendek atau alfalfa tinggi), batas untuk masukan yang janggal, elevasi.
+      - **Dua implementasi independen yang sepakat** menjadi pemeriksaan bagi keduanya, walaupun keduanya memakai masukan AgERA5 yang sama. Di tempat keduanya berbeda, perbedaan itu mengatakan sesuatu tentang masukan atau pengaturannya.
+
+      Persamaan harian ASCE dan FAO-56 memiliki bentuk dan hampir semua konstanta yang sama. Keduanya berbeda dalam tiga detail:
+
+      | Detail | ASCE 2005 (bab ini) | FAO-56 |
+      |---|---|---|
+      | Konstanta Stefan-Boltzmann | 4.901e-9 MJ K-4 m-2 d-1 (hlm. 19) | 4.903e-9 |
+      | Batas Rs/Rso, radiasi matahari relatif terhadap nilai langit cerahnya | 0.3 sampai 1.0 (hlm. 20) | paling tinggi 1.0 |
+      | Angin pada 2 m (u2) | tidak ada batas bawah yang disebutkan | "limited to about u2 >= 0.5 m/s" |
+
+      Sumber: [ASCE-EWRI 2005](https://www.mesonet.org/images/site/ASCE_Evapotranspiration_Formula.pdf), halaman seperti tercantum; [FAO-56 bab 3](https://www.fao.org/4/x0490e/x0490e07.htm). Kode PCSE yang menjadi asal AgERA5 tidak menerapkan kedua batas itu, membatasi tekanan uap aktual pada nilai jenuhnya, dan mengubah hasil negatif menjadi nol ([pcse/util.py](https://raw.githubusercontent.com/ajwdewit/pcse/master/pcse/util.py), `penman_monteith`). Apakah AgERA5 mempertahankan semua itu tidak dinyatakan dalam deskripsi algoritmanya. Bagian 6 dan 7 mengukur apa yang diubah oleh setiap pilihan.
+  - n: 6
+    en: 5560795a2e39
+    id: |
+      ## 2. DEM pada grid AgERA5
+
+      Elevasi masuk dua kali: melalui tekanan atmosfer, dan karenanya konstanta psikrometrik (faktor yang menghubungkan suhu dan tekanan uap dalam evaporasi, ASCE pers. 3 dan 4), serta melalui radiasi langit cerah (pers. 19). DEM yang dipakai di sini adalah **Copernicus DEM GLO-90**, yang disediakan sebagai tile gratis dari bucket AWS publik dengan keterangan "No AWS account required" ([registry](https://registry.opendata.aws/copernicus-dem/)). Setiap tile berukuran 1 kali 1 derajat, berupa Cloud Optimized GeoTIFF yang dinamai menurut pojok barat dayanya: `Copernicus_DSM_COG_30_S09_00_E120_00_DEM` mencakup 9-8 LS, 120-121 BT dengan resolusi 3 detik busur (sekitar 90 m). Laut tidak memiliki tile, dan penyedia menyatakan "there one can assume height values equal to zero" ([readme](https://copernicus-dem-30m.s3.amazonaws.com/readme.html)). Ini adalah model permukaan: kanopi hutan dan bangunan termasuk dalam ketinggiannya. Bagian 6 menunjukkan bahwa bahkan mengatur elevasi menjadi 0 m di mana-mana hanya menggeser ETos sekitar 0.015 mm/hari secara rata-rata, sehingga ketinggian kanopi dan bangunan seharusnya jauh kurang berpengaruh pada resolusi 0.1 derajat.
+
+      Sel di bawah mencantumkan tile yang menyentuh area, mempertahankan tile yang disebutkan dalam `tileList.txt` milik bucket, dan mengunduh tile yang belum ada ke `paths.downloads/dem`. Saat diuji, 27 dari 40 tile di sekitar NTT tercantum, 32 MB seluruhnya. Tile yang tidak tercantum adalah laut atau belum dirilis.
+  - n: 7
+    en: 28e4e1570657
+    id: |
+      **Masuk ke GRASS.** GDAL membangun mosaik virtual (VRT: berkas teks kecil yang menunjuk ke tile-tile) dengan nilai -9999 di mana pun tidak ada tile. `r.in.gdal -r` hanya mengimpor bagian di dalam region saat ini. Saat diuji, modul ini mempertahankan sel 3 detik busur milik DEM dan membiarkan region 0.1 derajat apa adanya. `r.null` kemudian mengubah sel tanpa tile menjadi 0 m, seperti yang dianjurkan penyedia. Ketinggian negatif yang tersisa adalah nilai nyata dalam model permukaan (beberapa meter di bawah 0 di sebagian pesisir), bukan laut.
+
+      Satuan pada `dem90` diatur paling akhir, sehingga eksekusi ulang setelah terhenti mengulang seluruh langkah alih-alih melewati `r.null`.
+  - n: 8
+    en: 4e636a6e4d58
+    id: |
+      **Menurunkan resolusi ke 0.1 derajat.** Dua cara memberi setiap sel AgERA5 satu nilai elevasi:
+
+      - `r.resample` mengambil nilai DEM yang terdekat dengan pusat sel.
+      - `r.resamp.stats -w method=average` mengambil rata-rata setiap sel DEM di dalamnya, dibobot menurut bagian sel DEM yang berada di dalam sel AgERA5 (flag `-w`).
+
+      Di pesisir, pusat sel adalah pilihan yang buruk. Banyak sel daratan AgERA5 berada di pesisir, dan dengan laut bernilai 0 m, sampel pusat memberi sel seperti itu ketinggian laut di sebelahnya; dengan laut sebagai no-data, seperti di beberapa layanan DEM, sel itu tidak mendapat nilai sama sekali dan kehilangan ETos-nya. Sel ini menghitung berapa banyak sel daratan yang pusatnya berada pada atau di bawah 0 m.
+  - n: 9
+    en: a4f21d2f2fb4
+    id: |
+      **Lihat dulu sebelum lanjut.** Kedua elevasi berdampingan, hanya untuk sel daratan (laut dibiarkan kosong) dan dengan satu skala warna, digambar dari array yang dibaca sel di atas. Di pedalaman, kedua peta seharusnya menampilkan dataran tinggi yang sama. Di pesisir keduanya berbeda: sampel pusat memberi banyak sel daratan warna 0 m atau lebih rendah, sesuai proporsi yang dicetak sel di atas, sedangkan rata-rata mempertahankan ketinggian dari daratan di dalam sel. Sel daratan yang kosong di `elev` akan menjadi masalah, karena ETos akan hilang di sana pada setiap langkah berikutnya.
+
+      `pgca.preview` menggambar array atau peta GRASS dengan satu skala warna dan mencetak satu baris ringkasan per panel (jumlah sel, jumlah null, minimum, rerata, dan maksimum); bab ini memakainya setelah setiap langkah.
+  - n: 10
+    en: f1dbbc709a41
+    id: |
+      Peta `elev` yang sama, digambar oleh GRASS sendiri: `gj.Map` merender raster dengan tool tampilan GRASS (`d.rast`, `d.legend`) di region saat ini, tanpa mask daratan yang dipakai di atas.
+  - n: 11
+    en: 777930c1c135
+    id: |
+      ## 3. Satu hari, langkah demi langkah
+
+      Persamaan terstandar ASCE untuk langkah waktu harian ([ASCE-EWRI 2005](https://www.mesonet.org/images/site/ASCE_Evapotranspiration_Formula.pdf), pers. 1, hlm. 4):
+
+      $$ET_{sz} = \frac{0.408\,\Delta\,(R_n - G) + \gamma\,\frac{C_n}{T + 273}\,u_2\,(e_s - e_a)}{\Delta + \gamma\,(1 + C_d\,u_2)}$$
+
+      | Simbol | Arti | Satuan |
+      |---|---|---|
+      | $ET_{sz}$ | evapotranspirasi acuan terstandar: ETos untuk rumput pendek, ETrs untuk alfalfa tinggi | mm d-1 |
+      | $\Delta$ | kemiringan kurva tekanan uap jenuh pada suhu rata-rata | kPa C-1 |
+      | $R_n$ | radiasi neto: gelombang pendek yang ditahan permukaan dikurangi gelombang panjang yang hilang | MJ m-2 d-1 |
+      | $G$ | fluks panas tanah, 0 untuk langkah harian (pers. 30) | MJ m-2 d-1 |
+      | $\gamma$ | konstanta psikrometrik, dari tekanan atmosfer | kPa C-1 |
+      | $T$ | suhu udara rata-rata, (Tmax + Tmin) / 2 | C |
+      | $u_2$ | kecepatan angin pada 2 m | m s-1 |
+      | $e_s$, $e_a$ | tekanan uap jenuh dan aktual; $e_s - e_a$ adalah defisit tekanan uap | kPa |
+      | $C_n$, $C_d$ | konstanta untuk tanaman acuan dan langkah waktu: 900 dan 0.34 untuk rumput pendek (Tabel 1) | |
+
+      Suku-suku radiasi memerlukan langkahnya sendiri: radiasi ekstraterestrial $R_a$ (sinar matahari di puncak atmosfer, dari lintang dan urutan hari dalam tahun), radiasi langit cerah $R_{so}$, dan rasio $R_s/R_{so}$ antara radiasi matahari hari itu dan nilai langit cerahnya, yang mewakili keawanan dalam suku gelombang panjang neto $R_{nl}$.
+
+      Sel berikut menulis setiap langkah sebagai peta tersendiri untuk satu hari, 15 Juli 2015, mengikuti persamaan-persamaan dalam laporan: konversi satuan, tekanan (pers. 3), konstanta psikrometrik (pers. 4), tekanan uap (pers. 5-8), angin pada 2 m (pers. 33, yang diberikan laporan setelah suku-suku radiasi), suku-suku radiasi (pers. 17-27), dan hasilnya (pers. 1). Langkah-langkah ini ada di `pgca.et0.mapcalc_steps()` (baca `src/pgca/et0.py`); sel ini mencetak setiap langkah sebagaimana diterima r.mapcalc. Dua hal yang perlu diketahui saat membacanya:
+
+      - **Fungsi trigonometri r.mapcalc bekerja dalam derajat**: "x is in degrees" untuk `sin()`, dan `acos()` memberikan "result in degrees" ([r.mapcalc](https://grass.osgeo.org/grass-stable/manuals/r.mapcalc.html)). Deklinasi matahari dihitung dalam radian, seperti di laporan, lalu dikonversi sebelum `sin()`; sudut jam terbenam `omega_s` dari `acos()` dikonversi kembali ke radian di tempat rumusnya mengalikan dengan sudut itu sendiri.
+      - **`y()` adalah lintang pusat sel** di sini, dalam derajat, karena project ini memakai EPSG:4326 (Bab 2).
+
+      Angin adalah angin 10 m AgERA5 dikali 4.87 / ln(67.8 z - 5.42) dengan z = 10 m (ASCE pers. 33), yaitu 0.748.
+  - n: 12
+    en: 624b1e014456
+    id: |
+      **Lihat dulu sebelum lanjut.** Suku-suku radiasi hari itu, dibaca kembali dari peta-peta langkah, semuanya dalam MJ m-2 d-1 dengan satu skala. `d_Ra` hanya bergantung pada lintang dan urutan hari dalam tahun, sehingga nilainya seharusnya hanya berubah dari utara ke selatan (pita-pita membentang timur-barat) dan juga mencakup laut: baris ringkasannya seharusnya tidak menunjukkan sel null, sedangkan tiga lainnya kosong di mana pun masukan AgERA5 kosong. `d_rs` seharusnya berada di bawah `d_Ra` di setiap sel daratan, karena atmosfer mengambil sebagian sinar matahari; `d_Rnl` seharusnya kecil dan positif, sebuah kehilangan; dan `d_Rn` adalah 0.77 `d_rs` dikurangi `d_Rnl`. Perubahan apa pun dari barat ke timur pada `d_Ra`, atau `d_rs` di atasnya, menunjuk pada kesalahan di langkah-langkah radiasi, misalnya derajat dipakai di tempat yang seharusnya radian.
+  - n: 13
+    en: 726ef7032b2c
+    id: |
+      **Lihat dulu sebelum lanjut.** Suku-suku kelembapan dalam kPa, dengan defisit tekanan uap `es - ea` dihitung di sini dari kedua peta langkah (bab ini tidak menulis peta untuknya), lalu angin 2 m dalam m s-1. `ea` seharusnya berada di bawah `es` di hampir setiap sel daratan; di tempat yang tidak demikian, defisitnya negatif, yaitu kasus yang dihitung di bagian 7, dan minimum defisit yang dicetak menunjukkan apakah hari ini memiliki kasus seperti itu. `d_u2` adalah 0.748 kali angin 10 m, sehingga seharusnya menunjukkan pola `ws10` dari Bab 3 dan tidak pernah bernilai negatif.
+  - n: 14
+    en: 8e8410468920
+    id: |
+      Nilai satu sel daratan di setiap langkah, dibaca dari peta-peta dengan `raster2numpy` (yang membaca di region saat ini, sehingga baris dan kolom mengikuti region). Baris terakhir menambahkan et0 milik AgERA5 untuk sel dan hari yang sama.
+  - n: 15
+    en: 6a53b10b22d8
+    id: |
+      **Lihat dulu sebelum lanjut.** Hasil `d_et` di samping et0 milik AgERA5 untuk hari yang sama, dalam mm d-1 dengan satu skala. Tabel tadi membandingkan satu sel; peta-peta ini membandingkan semuanya. Keduanya seharusnya sulit dibedakan: sel laut kosong yang sama, pola yang sama, dan rerata yang berdekatan pada kedua baris ringkasan. Perbedaan pola (misalnya pita-pita dari utara ke selatan) menunjuk pada suku radiasi; perbedaan dengan besar yang kira-kira sama di mana-mana menunjuk pada konversi satuan atau sebuah konstanta. Bagian 4 memeriksa rumus itu sendiri.
+  - n: 16
+    en: d7bc2f1ee59f
+    id: |
+      ## 4. Memeriksa rumus
+
+      **Terhadap contoh yang diterbitkan.** Contoh 18 di FAO-56 menghitung ET0 harian untuk Uccle (Brussel) pada 6 Juli dan mencetak setiap nilai antara ([FAO-56 bab 4](https://www.fao.org/4/x0490e/x0490e08.htm)). Kelembapan dan radiasinya berasal dari kelembapan relatif dan lama penyinaran, sehingga sel ini mengambil tiga nilai antara dari contoh itu apa adanya: tekanan uap aktual (1.409 kPa), angin pada 2 m (2.078 m s-1), dan radiasi matahari (22.07 MJ m-2 d-1). Sel ini menjalankannya melalui `pgca.et0.etsz()`, versi numpy dari langkah-langkah yang sama. Contoh itu mencetak nilai yang dibulatkan ke desimalnya sendiri; tabel membandingkan pada desimal tersebut. FAO-56 memakai konstanta Stefan-Boltzmann 4.903e-9 dan kode ini 4.901e-9; pada desimal yang dicetak, hal itu tidak membuat perbedaan. Hasil contoh itu adalah jumlah dari suku radiasi (2.81 mm/hari) dan suku aerodinamis (1.07 mm/hari). Rangkaian uji (`tests/test_et0.py`) menjalankan pemeriksaan yang sama.
+  - n: 17
+    en: 63d1833976d7
+    id: |
+      **GRASS terhadap numpy.** Rumus yang sama dalam numpy, pada peta masukan yang sama yang dibaca ke dalam array, harus menghasilkan peta `d_et` dari bagian 3. Array dikonversi ke presisi ganda lebih dulu, seperti yang dilakukan r.mapcalc pada masukannya, sehingga keduanya seharusnya sama sampai batas pembulatan.
+  - n: 18
+    en: 7f3a2fd9bc48
+    id: |
+      ## 5. Setiap hari dalam rekaman
+
+      `pgca.et0.mapcalc_expression()` menggabungkan langkah-langkah itu menjadi satu ekspresi r.mapcalc dengan `eval()`, yang menghitung nilai-nilai antara bernama tanpa menuliskannya sebagai peta ("the temporary variables (maps) are not created", [r.mapcalc](https://grass.osgeo.org/grass-stable/manuals/r.mapcalc.html)). Hasilnya dibungkus dengan `float()`, sehingga setiap peta disimpan dalam presisi tunggal seperti masukannya, setengah dari ruang disk presisi ganda yang akan ditulis r.mapcalc jika tidak demikian.
+
+      Yang tersisa adalah menjalankannya untuk setiap hari. Tiga cara diukur waktunya pada 365 hari tahun 2015, 8 proses sekaligus, di Windows 11 dengan 80 CPU logis:
+
+      | Cara | Waktu untuk 365 hari |
+      |---|---|
+      | `t.rast.mapcalc` atas kelima dataset (sekaligus mendaftarkan hasilnya) | 147.5 detik |
+      | Satu `r.mapcalc` per hari | 79.5 detik |
+      | Satu `r.mapcalc` per 10 hari, satu ekspresi per baris berkas | 14.0 detik |
+
+      Dua temuan di balik tabel itu:
+
+      - **Sebagian besar waktu panggilan GRASS yang singkat habis untuk memulainya.** Satu panggilan r.mapcalc pada area kecil ini memakan waktu 0.24 detik, kira-kira selama `g.region` (0.22 detik). Sepuluh hari per panggilan hanya menanggung beban waktu mulai itu sekali untuk sepuluh peta. Dengan 30 hari (atau seluruh 365) per panggilan, r.mapcalc gagal dengan "Too many open files" saat diuji; 10 berhasil. Alasan yang paling mungkin adalah r.mapcalc membuka semua peta yang disebut dalam berkas sekaligus, lima masukan dan satu keluaran per hari; manualnya tidak menyebutkan hal ini.
+      - **Thread lebih banyak merugikan daripada menguntungkan pada area kecil.** Opsi `nprocs` milik r.mapcalc bernilai bawaan 0, "use OpenMP default", yang pada mesin uji berarti seluruh 80 CPU logis. Satu panggilan memakan waktu 1.1 detik dengan cara itu dan 0.24 detik dengan `nprocs=1`. Karena itulah sel persiapan mengatur `NPROCS=1`, dan `run_et()` di bawah juga memberikan `nprocs=1`. (`t.rast.mapcalc` sudah memulai setiap r.mapcalc dengan satu thread; `nprocs` miliknya sendiri mengatur berapa proses r.mapcalc yang berjalan sekaligus.)
+
+      `run_et()` menulis satu berkas berisi 10 baris per 10 hari ke `paths.outputs/ch04/mapcalc` (Anda dapat membuka salah satunya untuk melihat ekspresi lengkapnya) dan menjalankan berkas-berkas itu paling banyak 8 sekaligus. `label()` mengatur semantic label dan satuan, satuan paling akhir.
+  - n: 19
+    en: 9e07cb178a9d
+    id: |
+      **Sel lambat** pada rekaman lengkap: saat diuji, 1 016 detik untuk 17 167 hari (59 ms per hari; 461 detik pada eksekusi sebelumnya di mesin yang sama). Sel ini melewati hari yang sudah selesai dan menghitung ulang setiap hari yang petanya belum bersatuan, sehingga dapat dihentikan dan dijalankan ulang. Baris terakhir memeriksa cara satu ekspresi terhadap peta-peta langkah di bagian 3.
+  - n: 20
+    en: 20cbe4e6b29e
+    id: |
+      **Lihat dulu sebelum lanjut.** Empat peta harian yang ditulis (atau ditemukan sudah selesai) oleh sel di atas, tanggal 15 Januari, April, Juli, dan Oktober pada tahun bagian 3, dalam mm d-1 dengan satu skala. Setiap peta seharusnya terisi di daratan dan kosong di laut, seperti `d_et`, dengan nilai di dalam rentang yang diuji checkpoint (-0.5 sampai 15 mm per hari). Peta 15 Juli adalah versi satu ekspresi dari `d_et`; sel di atas mencetak selisih terbesar keduanya. Peta yang kosong di mana-mana, atau galat bahwa sebuah peta tidak ada, berarti salah satu berkas r.mapcalc gagal; menjalankan ulang sel di atas hanya menghitung hari-hari yang belum bersatuan.
+  - n: 21
+    en: 763391e69cd7
+    id: |
+      **Daftarkan** peta-peta itu ke dataset `etos` dengan `pgca.tgis.register_daily()`, pola dari Bab 3 yang dipindahkan ke fungsi bantu: buat dataset hanya jika belum ada, daftarkan hanya peta yang belum ada di dalamnya, dan bangun ulang ringkasannya jika pendaftaran yang terhenti membuatnya tidak mutakhir.
+
+      **Semantic type** dataset ini, `sum`, menggambarkan dataset secara keseluruhan (setiap nilai adalah total sepanjang hari). Ini hanya metadata: Bab 5 tetap harus meminta `method=sum` kepada `t.rast.aggregate`. **Semantic label** `etos` yang diatur di atas melekat pada setiap peta dan menyatakan isi peta itu.
+
+      **Sel lambat** pada rekaman lengkap: saat diuji, 260 detik untuk 17 167 peta (15 ms per peta).
+  - n: 22
+    en: 6e49a6330e5d
+    id: |
+      **Lihat dulu sebelum lanjut.** Apa yang dicatat dataset itu sendiri untuk satu tahun, tahun bagian 3: `t.rast.list` mengembalikan waktu mulai serta nilai sel terendah dan tertinggi yang tersimpan di basis data temporal untuk setiap peta yang terdaftar. Plot ini tidak membaca peta, sehingga yang diperiksa adalah pendaftarannya, bukan rasternya. Setiap garis seharusnya memiliki satu nilai per hari (365 untuk 2015; baris ringkasan menghitungnya), dan keduanya seharusnya tetap di dalam rentang yang diuji checkpoint (-0.5 sampai 15 mm per hari). Jumlah yang lebih kecil berarti ada hari yang tidak terdaftar. Garis-garis itu berubah dari hari ke hari mengikuti cuaca; jarak di antara keduanya adalah sebaran di seluruh area pada hari itu.
+  - n: 23
+    en: 24c6620257b1
+    id: |
+      ## 6. Membandingkan dengan AgERA5
+
+      Perbandingan ini membaca kedua dataset ke numpy satu tahun sekaligus, karena statistik yang diinginkan paling mudah dihitung di sana. Membaca 34 334 peta rekaman lengkap memakan waktu 727 detik saat diuji (158 detik pada eksekusi sebelumnya).
+
+      Untuk setiap tahun dan seluruh sel-hari daratan, tabel menyajikan nilai berikut, dengan diff = ETos - et0 dalam mm/hari (positif di tempat nilai bab ini lebih tinggi):
+
+      - `et0 mean` dan `etos mean`: rata-rata kedua produk;
+      - `bias`: rata-rata diff;
+      - `rmse`: akar rata-rata kuadrat diff, besar khas selisih harian;
+      - `p99 |diff|` dan `max |diff|`: persentil ke-99 dan selisih absolut terbesar.
+
+      Pada eksekusi lengkap, tabel memiliki 47 baris, sehingga sel ini menampilkan ringkasannya (jumlah, rerata, sebaran, minimum, maksimum setiap kolom); semua baris ada di `etos_vs_et0_by_year.csv`.
+  - n: 24
+    en: c9dace711f22
+    id: |
+      Di mana selisih itu berada: peta rata-rata selisih per sel (ditulis ke GRASS sebagai `etos_minus_et0_mean`), dan sampel acak 2 000 sel-hari daratan per tahun yang diplot satu terhadap lainnya. Skala warna peta ditetapkan pada plus dan minus 0.1 mm/hari, sehingga eksekusi latihan dan eksekusi lengkap dapat dibandingkan secara visual.
+
+      **Lihat dulu sebelum lanjut.** Di panel kiri, sel-hari seharusnya terletak sepanjang garis putih 1:1 di seluruh rentang: lengkungan yang menjauh dari garis itu pada nilai tinggi, atau pita yang sejajar dengannya, adalah selisih sistematis yang perlu ditelusuri sebelum melanjutkan. Di panel kanan, bandingkan polanya dengan peta elevasi di bagian 2; pita-pita yang membentang timur-barat justru menunjuk pada suku yang bergantung pada lintang, yaitu radiasi. Paragraf setelah tabel berikutnya membaca kedua panel.
+  - n: 25
+    en: 68690dd461c8
+    id: |
+      Selisih-selisih terbesar (lima terbesar setiap tahun, lalu sepuluh teratas dari semuanya), dengan nilai AgERA5 dan elevasi selnya:
+  - n: 26
+    en: 7452b44aee88
+    id: |
+      Selama 1979-2025, saat diuji, bias tahunan tetap di antara -0.005 dan +0.003 mm/hari dan akar rata-rata kuadrat selisih tahunan di antara 0.038 dan 0.045 mm/hari, dibandingkan rata-rata et0 sebesar 4.49 mm/hari: sekitar 1%. Sel-hari tunggal berbeda sampai 0.78 mm/hari.
+
+      Dua pola tampak:
+
+      - **Rata-rata selisih mengikuti elevasi.** Korelasinya dengan elevasi Copernicus di sel daratan adalah +0.69: rata-rata +0.034 mm/hari di sel di atas 500 m, -0.004 di sel pada 0 m. Elevasi yang lebih tinggi menaikkan ETos (uji elevasi 0 m di bawah menurunkannya), sehingga et0 milik AgERA5 berperilaku seolah-olah elevasinya lebih rendah daripada rata-rata Copernicus di dataran tinggi. Hal itu cocok dengan model elevasi yang lebih halus. Panduan pengguna AgERA5 menyatakan bahwa datanya diwakili oleh elevasi model ECMWF HRES pada 0.1 derajat ([PUGS](https://confluence.ecmwf.int/x/3FmaE), bagian 3.5), tetapi tidak menyebut elevasi mana yang dipakai perhitungan et0-nya, sehingga ini tetap menjadi penjelasan yang mungkin, bukan yang terkonfirmasi.
+      - **Selisih tunggal terbesar ada di pesisir.** Kesepuluh selisih di tabel berada di sel tanpa daratan dalam DEM (elevasi 0 m), di sekitar 10.4-10.5 LS, 120.0-120.6 BT dan 11.1 LS, 123.1-123.3 BT, pada hari-hari tunggal dan dengan kedua tanda. Penyebabnya tidak ditelusuri.
+  - n: 27
+    en: 3f74e0f918b9
+    id: |
+      **Menguji hal-hal yang tidak dijelaskan dalam dokumen.** Deskripsi algoritma AgERA5 tidak menyatakan bagaimana angin 10 m-nya menjadi angin 2 m, elevasi mana yang dipakainya, atau apakah detail-detail PCSE dipertahankan. Masing-masing dapat diuji: hitung ulang dengan alternatifnya dan lihat apakah hasilnya lebih dekat ke `et0`. Varian-variannya:
+
+      - fungsi bantu PCSE `wind10to2`, profil logaritmik dengan kekasaran permukaan 0.033 m: faktor log(2/0.033)/log(10/0.033) = 0.718 alih-alih 0.748;
+      - elevasi 0 m di mana-mana;
+      - batas-batas FAO-56 alih-alih batas ASCE;
+      - salinan numpy dari seluruh `penman_monteith` milik PCSE, `pgca.et0.pcse_et0()`: radiasi ekstraterestrialnya sendiri (`astro()`), 70/208 = 0.337 sebagai pengganti Cd 0.34, tanpa batas Rs/Rso, tekanan uap dibatasi pada nilai jenuh, dan faktor angin PCSE.
+
+      Varian-varian ini dijalankan di numpy pada berkas yang disiapkan di Bab 3 (`paths.staged`), yang berisi nilai yang sama dengan peta masukan GRASS, hanya untuk tahun-tahun latihan. Cara ini tidak memerlukan peta baru (setiap varian di GRASS berarti 731 peta lagi yang ditulis, diberi label, dan dibaca kembali), dan cara GRASS sama dengan numpy (bagian 4). Baris pertama mengulang perhitungan bab ini untuk 2015-2016, sehingga seharusnya cocok dengan baris 2015 dan 2016 pada perbandingan tahunan (`etos_vs_et0_by_year.csv`); ini pemeriksaan gratis.
+
+      Berkas yang disiapkan dan array yang dibuat di sini (`arrs`, `doy`, `variant()`) dipakai lagi di bagian 7.
+  - n: 28
+    en: 21d28e20a440
+    id: |
+      Sel berikut menghitung kelima varian untuk tahun-tahun latihan dan membandingkan masing-masing dengan `et0` pada sel-hari daratan, dengan kolom bias, akar rata-rata kuadrat, dan persentil ke-99 seperti di tabel tahunan.
+  - n: 29
+    en: 10928855069f
+    id: |
+      Saat diuji untuk tahun-tahun latihan, varian yang paling dekat adalah salinan PCSE (akar rata-rata kuadrat selisih 0.040 mm/hari), lalu batas FAO-56 dan perhitungan ASCE bab ini (0.042 untuk keduanya, dengan bias 0.0003 dan 0.0004 mm/hari). Baris pertama cocok dengan baris 2015 dan 2016 pada perbandingan tahunan (0.0425 dan 0.0411), sebagaimana mestinya. Mengubah hanya faktor angin menjadi 0.718 milik PCSE, atau hanya elevasi menjadi 0 m, menggeser bias ke sekitar -0.015 mm/hari; dalam salinan PCSE lengkap, detail-detail lainnya menggeser bias kembali sekitar 0.012 mm/hari, menjadi -0.003. Jadi et0 milik AgERA5 berperilaku sangat mirip dengan kode PCSE yang disebutnya sebagai asal, yang sejalan dengan dugaan bahwa AgERA5 memakainya tanpa perubahan, meski bukan bukti pasti.
+
+      Tidak ada varian yang menghilangkan selisih harian: sekitar 0.04 mm/hari tetap ada di setiap varian, dengan sel-hari tunggal mendekati 0.5 mm/hari. Satu kandidat tidak diuji. AgERA5 menghitung tekanan uap hariannya sendiri dari titik embun (ATBD); jika itu adalah rata-rata dari nilai per jam, bukan tekanan uap dari rata-rata titik embun harian seperti yang dipakai di sini, keduanya akan berbeda. Arsip yang dipakai untuk seri ini tidak memiliki variabel tekanan uap untuk memeriksanya.
+  - n: 30
+    en: f4021ef4615a
+    id: |
+      ## 7. Masukan yang janggal
+
+      Bab 3 menemukan hari-hari dalam data sumber yang secara fisik seharusnya tidak terjadi. Masing-masing memengaruhi rumus di bagian yang berbeda:
+
+      - **Titik embun tinggi.** Ketika ea, dari titik embun, melebihi es, rata-rata nilai jenuh pada Tmax dan Tmin, defisit tekanan uap (es - ea) menjadi negatif. Titik embun di atas Tmax selalu menyebabkan hal ini; titik embun yang sedikit di bawah Tmax pun bisa. Baik ASCE 2005 maupun FAO-56 tidak menyebutkan apa yang harus dilakukan. PCSE membatasi ea pada es.
+      - **Angin mendekati nol.** ASCE tidak menyebutkan batas bawah. FAO-56 menganjurkan u2 >= 0.5 m s-1, karena dalam udara tenang, udara hangat yang naik tetap memindahkan uap dari permukaan ([FAO-56 bab 3](https://www.fao.org/4/x0490e/x0490e07.htm), bagian "Missing wind speed data").
+      - **Radiasi matahari sangat rendah** (satu sel-hari bernilai tepat nol pada 1979-2025, 21 Juni 2013, Bab 3). Faktor keawanan dalam Rnl adalah 1.35 Rs/Rso - 0.35, yang menjadi negatif di bawah Rs/Rso = 0.26 dan membuat suku gelombang panjang menjadi penambahan. ASCE membatasi Rs/Rso paling rendah 0.3, yang menjaga faktor itu pada 0.05 atau lebih (hlm. 20); FAO-56 tidak menetapkan batas bawah.
+      - **Tmin di atas Tmax** tidak mengganggu rumus: keduanya masuk hanya melalui rata-rata (rata-rata suhu, rata-rata tekanan uap jenuhnya, dan rata-rata pangkat empatnya), dan tidak satu pun memerlukan urutan. Tidak ada alternatif untuk diuji.
+
+      Bab ini memakai ASCE 2005 apa adanya, karena itulah standar yang dirujuk EDDI, dan melaporkan apa yang akan diubah oleh setiap alternatif. Sel ini menghitung setiap kasus untuk tahun-tahun latihan (dengan `arrs`, `doy`, dan `variant()` dari bagian 6) dan mengukur perubahannya, alternatif dikurangi ASCE apa adanya, hanya pada sel-hari yang terdampak.
+  - n: 31
+    en: 95b076ac4d7b
+    id: |
+      **Lihat dulu sebelum lanjut.** Di mana masukan yang janggal muncul: untuk setiap kasus di tabel, jumlah hari dalam tahun-tahun latihan saat kasus itu terjadi di setiap sel daratan, dari mask yang dibangun sel di atas (`cases`). Frekuensi kasus-kasus itu sangat berbeda (kolom sel-hari di tabel), sehingga setiap panel memiliki skala warnanya sendiri; baris ringkasan memberikan jumlah per sel daratan. Perhatikan apakah sebuah kasus tersebar di seluruh area atau berkumpul di beberapa sel. Kasus yang berkumpul di segelintir sel, di pesisir misalnya, lebih banyak bercerita tentang data masukan di sel-sel itu daripada tentang cuaca, dan layak diperiksa di peta-peta Bab 3.
+  - n: 32
+    en: d498f1a79414
+    id: |
+      Saat diuji untuk tahun-tahun latihan:
+
+      - **ea > es** pada 7 sel-hari daratan. Membatasi ea pada es akan menaikkan ETos di sana rata-rata 0.06 mm/hari, paling banyak 0.15.
+      - **u2 di bawah 0.5 m/s** pada 3 301 sel-hari (0.41%). Batas bawah FAO-56 akan menaikkan ETos rata-rata 0.009 mm/hari, paling banyak 0.15.
+      - **Rs/Rso di bawah 0.3**, hari-hari paling berawan, pada 1 724 sel-hari (0.21%). Tanpa batas bawah ASCE, kehilangan gelombang panjang menyusut lebih jauh dan ETos akan naik rata-rata 0.07 mm/hari, paling banyak 0.32.
+      - **Tmin di atas Tmax** pada 168 sel-hari; tidak ada yang perlu diuji.
+
+      Tidak ada sel-hari pada tahun-tahun latihan yang menghasilkan ETos negatif (minimumnya 0.37 mm/hari). Selama 1979-2025, saat diuji, dua sel-hari menghasilkannya, keduanya di sel pada 9.8 LS, 124.6 BT: -0.03 mm/hari pada 11 Mei 2000 dan -0.12 mm/hari pada 21 Juni 2013, hari dengan radiasi matahari nol yang ditemukan di Bab 3. Pada kedua hari itu titik embun berada di atas Tmin dan dalam selisih 0.3 K dari Tmax, sehingga ea melebihi es, dan matahari hampir tidak ada (0.19 dan 0 MJ m-2), sehingga defisit tekanan uap dan radiasi neto sama-sama negatif; et0 milik AgERA5 di sana 0.42 dan 0.38 mm/hari. Seri ini mempertahankan nilai-nilai tersebut, sebagaimana diberikan ASCE apa adanya, alih-alih mengubahnya menjadi nol seperti PCSE; dalam jendela beberapa minggu, nilai itu mengubah jumlah hanya sepersekian milimeter. Setiap alternatif memengaruhi jauh di bawah 1% sel-hari, paling banyak beberapa persepuluh milimeter, sehingga seri ini mempertahankan ASCE apa adanya dan menyatakannya.
+  - n: 33
+    en: c330f72c61cb
+    id: |
+      ## 8. Acuan tanaman tinggi, yang dipakai EDDI
+
+      ASCE 2005 menstandarkan dua permukaan acuan: rumput pendek setinggi sekitar 0.12 m (ETos, Cn 900 dan Cd 0.34) dan alfalfa penutup penuh setinggi sekitar 0.50 m (ETrs, Cn 1600 dan Cd 0.38) ([ASCE-EWRI 2005](https://www.mesonet.org/images/site/ASCE_Evapotranspiration_Formula.pdf), Tabel 1 dan 2). Cn dan Cd membawa tinggi tanaman dan hambatannya terhadap evaporasi ke dalam persamaan. EDDI didasarkan pada acuan tanaman tinggi: EDDI operasional NOAA memakai "0.5-m tall reference crop" ([NOAA PSL EDDI](https://psl.noaa.gov/eddi/)), seperti yang juga dinyatakan makalah yang memperkenalkan indeks itu ([Hobbins et al. 2016](https://doi.org/10.1175/JHM-D-15-0121.1), hlm. 1747). et0 milik AgERA5 mengikuti FAO-56, yang acuannya adalah "the hypothetical grass reference surface" ([FAO-56 bab 4](https://www.fao.org/4/x0490e/x0490e08.htm)).
+
+      Itulah sebabnya bab ini menghitung keduanya. Bagian 3 sampai 7 memeriksa kode dengan tanaman pendek, satu-satunya yang dapat diperiksa dengan AgERA5. Acuan tanaman tinggi adalah kode yang sama dengan `crop="tall"`, sehingga pemeriksaan itu juga berlaku untuknya; sel ini menghitungnya untuk setiap hari dalam rekaman sebagai dataset `etrs`, masukan Bab 5.
+
+      **Sel lambat** pada rekaman lengkap: saat diuji, 362 detik untuk menghitung 17 167 hari, 40 detik untuk label, dan 245 detik untuk mendaftarkannya. Sel ini melewati hari yang sudah selesai, seperti bagian 5.
+  - n: 34
+    en: 2045272912d2
+    id: |
+      Minimum selama rekaman sedikit di bawah 0, seperti pada ETos (bagian 7). Kedua dataset dibaca kembali untuk tahun-tahun latihan, hanya sel daratan, untuk membandingkan rata-ratanya.
+  - n: 35
+    en: f69e94ca7da4
+    id: |
+      **Lihat dulu sebelum lanjut.** Kedua acuan untuk satu hari (15 Juli 2015, hari bagian 3), dalam mm d-1 dengan satu skala, lalu rasio keduanya sel demi sel. ETrs berbeda dari ETos hanya melalui Cn dan Cd, sehingga kedua peta seharusnya memiliki sel laut kosong yang sama dan pola yang mirip, dengan ETrs yang lebih tinggi. Peta rasio menunjukkan seberapa jauh kedua acuan terpisah di setiap sel; rasio tepat 1 di mana-mana berarti pengaturan `crop` tidak pernah sampai ke r.mapcalc. Rerata rasio yang dicetak berlaku untuk satu hari dan rasio rata-rata di atas untuk tahun-tahun latihan, sehingga keduanya tidak harus sama.
+  - n: 36
+    en: 524208af65c6
+    id: |
+      ## 9. Checkpoint
+
+      Bab 5 membutuhkan `etrs` dengan satu peta per hari dalam rekaman, sudah selesai (bersatuan), dengan nilai tepat di tempat masukannya bernilai dan di dalam rentang fisis; `etos` harus lolos uji yang sama dan sesuai dengan AgERA5 dalam batas yang dinyatakan, karena kesesuaian itulah yang menjamin kode yang dipakai bersama oleh keduanya. Batas kesesuaiannya adalah akar rata-rata kuadrat selisih di bawah 0.1 mm per hari di setiap tahun: lebih dari dua kali nilai tahunan terbesar yang terlihat saat diuji, dan jauh di bawah akibat rumus yang salah (kesalahan radiasi ekstraterestrial yang tercantum di Pemecahan masalah menggeser bias sekitar 1.2 mm per hari dalam sebuah uji numpy). Pemeriksaan rentang tidak mengizinkan nilai di bawah -0.5 atau di atas 15 mm per hari, untuk kedua acuan. ASCE apa adanya mengizinkan nilai negatif kecil pada hari dengan titik embun sangat tinggi dan hampir tanpa matahari (bagian 7); 15 berada di atas nilai terbesar yang terlihat (12.12 mm per hari, untuk ETrs).
+
+      Sel ini membaca ulang apa yang diperiksanya dari GRASS dan dari `paths.outputs`, sehingga juga berfungsi setelah kernel dimulai ulang dengan hanya Persiapan dan fungsi bantu yang dijalankan.
+  - n: 37
+    en: 37b9846f2b1d
+    id: |
+      ## Ringkasan
+
+      Yang kini sudah ada:
+
+      - Mapset `ch04`: `dem90` (Copernicus GLO-90 untuk area ini, laut sebagai 0 m), `elev` (rata-ratanya per sel AgERA5, m) dan `elev_centre` (sampel pusat, untuk perbandingan); peta-peta langkah `d_*` untuk 15 Juli 2015; `etos_YYYYMMDD` harian (mm/hari) di dataset `etos` dan `etrs_YYYYMMDD` di dataset `etrs`; dan `etos_minus_et0_mean`.
+      - Di disk: tile DEM dan `cop90_<area>.vrt` di `paths.downloads/dem`; di `paths.outputs/ch04`, berkas-berkas r.mapcalc (`mapcalc/`), `etos_vs_et0_by_year.csv`, `sensitivity_teaching_years.csv`, dan berkas pendaftaran.
+      - Di `src/pgca`: `et0.py` (langkah-langkah ASCE dalam numpy dan sebagai teks r.mapcalc, serta salinan numpy dari metode PCSE), `dem.py` (tile Copernicus), dan `tgis.py` (fungsi bantu pendaftaran), dengan uji di `tests/test_et0.py`.
+
+      Yang kini dapat Anda lakukan: membawa DEM apa pun ke grid kasar tanpa kehilangan sel pesisir, mengubah persamaan yang diterbitkan menjadi peta GRASS yang sudah diperiksa, menjalankannya untuk puluhan tahun data harian dalam hitungan menit, dan menguji pengaturan mana yang menjelaskan selisih antara dua produk.
+
+      **Sebelum Bab 5**, jika Anda menjalankan tahun-tahun latihan: atur `run_full: true`, mulai ulang kernel, dan jalankan bab ini lagi. Hari-hari yang sudah selesai dilewati.
+
+      **Bab 5** menjumlahkan `etrs` dalam jendela beberapa minggu sampai beberapa bulan dan memeringkat setiap jendela terhadap jendela yang sama pada tahun-tahun lain: Evaporative Demand Drought Index.
+
+      ## Pemecahan masalah
+
+      | Gejala | Penyebab | Solusi |
+      |---|---|---|
+      | `AssertionError: tmax: run Chapter 3 ...` | Bab 3 mengimpor lebih sedikit tahun daripada yang dibutuhkan eksekusi ini | jalankan Bab 3 dengan pengaturan `run_full` yang sama |
+      | `FileNotFoundError` untuk berkas di `paths.staged` (bagian 6) | berkas yang disiapkan Bab 3 tidak ada | jalankan ulang Bab 3 bagian 4, atau arahkan `paths.staged` ke berkas-berkas itu |
+      | `HTTPError` atau `URLError` di bagian 2 | tidak ada internet, atau bucket tidak dapat dijangkau | jalankan ulang bagian 2; tile yang sudah selesai dilewati |
+      | `Too many open files` dari r.mapcalc | 30 hari atau lebih per berkas (10 berhasil saat diuji) | pertahankan `CHUNK = 10` |
+      | Bagian 5 jauh lebih lambat daripada waktu di atas | tool berjalan dengan semua thread | pertahankan `g.gisenv set=NPROCS=1` di sel persiapan, dan `nprocs=1` di `run_et()` |
+      | ETos rata-rata sekitar 1.2 mm/hari terlalu tinggi, rerata Rnl negatif | Ra dihitung sebagai 24 x 60 x pi / Gsc alih-alih (24 x 60 / pi) x Gsc dengan Gsc = 0.0820 MJ m-2 min-1 (FAO-56); `pgca.et0` menulis hal yang sama sebagai (24 / pi) x 4.92 dengan Gsc dalam MJ m-2 h-1 (ASCE). Ditemukan di sebuah skrip GEE saat menyiapkan bab ini | bandingkan Ra Anda dengan Contoh 18 FAO-56 (41.09 MJ m-2 d-1) |
+      | ETos kosong di banyak sel pesisir | elevasi diambil dari pusat sel dengan laut sebagai no-data | `r.null null=0` pada DEM, lalu `r.resamp.stats -w method=average` (bagian 2) |
+      | `t.list ... syntax of the command is incorrect` | `separator="|"` di Windows | pakai `separator="pipe"` |
+      | `GrassError ... not found in current mapset` dari `Info` | mengatur satuan pada peta di luar `ch04` | mulai kernel di `ch04` (sel persiapan) |
+      | Anda menghentikan bagian 5 | sebagian peta sudah ditulis tetapi belum bersatuan | jalankan ulang bagian 5; peta tanpa satuan dihitung ulang |
+      | Anda mengubah `active_aoi` | peta di `ch04` untuk area lama dan akan dilewati karena dianggap selesai | pakai mapset baru (ubah `HERE`) atau project baru untuk area baru |
+
+      ## Referensi
+
+      - Allen, R.G., Pereira, L.S., Raes, D., Smith, M. (1998). Crop evapotranspiration: Guidelines for computing crop water requirements. FAO Irrigation and Drainage Paper 56. <https://www.fao.org/4/x0490e/x0490e00.htm>
+      - ASCE-EWRI Task Committee on Standardization of Reference Evapotranspiration (2005). The ASCE Standardized Reference Evapotranspiration Equation. Laporan akhir, Januari 2005. Salinan yang dibaca: <https://www.mesonet.org/images/site/ASCE_Evapotranspiration_Formula.pdf>
+      - Copernicus Climate Change Service. AgERA5, DOI [10.24381/cds.6c68c9bb](https://doi.org/10.24381/cds.6c68c9bb); ringkasan: <https://cds.climate.copernicus.eu/datasets/sis-agrometeorological-indicators?tab=overview>; deskripsi algoritma: <https://confluence.ecmwf.int/spaces/CKB/pages/278550984>
+      - Copernicus DEM GLO-90. Copernicus Digital Elevation Model (DEM) diakses pada 28 November 2026 dari <https://registry.opendata.aws/copernicus-dem>; readme: <https://copernicus-dem-30m.s3.amazonaws.com/readme.html>
+      - de Wit, A. PCSE: Python Crop Simulation Environment, `pcse/util.py` (branch master, dibaca 2026-11-28): <https://github.com/ajwdewit/pcse>
+      - Hobbins, M. T., A. Wood, D. J. McEvoy, J. L. Huntington, C. Morton, M. Anderson dan C. Hain (2016). The Evaporative Demand Drought Index. Part I: Linking drought evolution to variations in evaporative demand. Journal of Hydrometeorology 17(6), 1745-1761. <https://doi.org/10.1175/JHM-D-15-0121.1>
+      - Lukas, J., Hobbins, M., Rangwala, I. dan tim EDDI (2017). EDDI User Guide v1.0. <https://psl.noaa.gov/eddi/pdf/EDDI_UserGuide_v1.0.pdf>; NOAA PSL EDDI: <https://psl.noaa.gov/eddi/>
+      - GRASS Development Team. Halaman manual: [r.mapcalc](https://grass.osgeo.org/grass-stable/manuals/r.mapcalc.html), [r.in.gdal](https://grass.osgeo.org/grass-stable/manuals/r.in.gdal.html), [r.null](https://grass.osgeo.org/grass-stable/manuals/r.null.html), [r.resamp.stats](https://grass.osgeo.org/grass-stable/manuals/r.resamp.stats.html), [r.resample](https://grass.osgeo.org/grass-stable/manuals/r.resample.html), [g.gisenv](https://grass.osgeo.org/grass-stable/manuals/g.gisenv.html), [t.list](https://grass.osgeo.org/grass-stable/manuals/t.list.html), [t.rast.mapcalc](https://grass.osgeo.org/grass-stable/manuals/t.rast.mapcalc.html), [t.register](https://grass.osgeo.org/grass-stable/manuals/t.register.html)

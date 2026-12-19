@@ -1,0 +1,382 @@
+# Bab 1, edisi Bahasa Indonesia. Build: python tools/build_id.py 1
+# `en` is the sha1[:12] of the English markdown cell; the build stops when it no longer matches.
+chapter: 1
+comments:
+  "# Find the repository root (the folder that holds config.yml) and make src/ importable.": "# Cari folder utama (root) repositori (folder yang berisi config.yml) dan jadikan src/ dapat diimpor."
+  "# absolute, not in OneDrive": "# absolut, tidak di dalam OneDrive"
+  "# keep only the cells whose centres fall inside the box": "# pertahankan hanya sel yang pusatnya berada di dalam kotak"
+  "# imshow draws row 0 at the top": "# imshow menggambar baris 0 di atas"
+  "# whole-degree edges": "# tepi pada derajat bulat"
+  "# region cell centres": "# pusat sel region"
+  "# overwrite=True lets you re-run this cell": "# overwrite=True memungkinkan sel ini dijalankan ulang"
+cells:
+  - n: 0
+    en: 549d399ce374
+    id: |
+      Seri tutorial: **Analisis kekeringan dan musim hujan dengan GRASS dan Python**
+
+      # Bab 1: Persiapan dan Perencanaan Data
+  - n: 1
+    en: 6e7eaad66ec0
+    id: |
+      **Sekilas**
+
+      - **Yang akan Anda bangun:** sesi GRASS 8.5 yang dikendalikan dari Python, sebuah *project* GRASS untuk data AgERA5, *computational region* untuk wilayah Nusa Tenggara Timur (NTT) yang sejajar sel demi sel dengan grid AgERA5, serta satu hari data AgERA5 yang diimpor ke GRASS dan diperiksa terhadap berkas sumbernya.
+      - **Yang Anda perlukan:** environment conda `climate` (bagian 2) dan akun di Copernicus Climate Data Store (CDS). Seri ini ditulis dan diuji di Windows 11; conda-forge juga menerbitkan build GRASS yang dipakai di sini untuk Linux dan macOS.
+      - **Waktu eksekusi:** di mesin penulis, 112 detik lewat jalur unduhan CDS (62 detik di antaranya untuk unduhan, sebagian besar waktu antre, yang bervariasi) dan 34 sampai 37 detik dengan arsip AgERA5 lokal. Waktu instalasi tidak dihitung. Checkpoint mencetak waktu Anda sendiri. Gambar pratinjau setelah setiap langkah menambah sekitar 4 detik (total 37 detik saat edisi ini dijalankan).
+      - **Ruang disk:** checkpoint di bagian 9 mengukur berkas yang ditulis bab ini.
+      - **Bab sebelumnya yang diperlukan:** tidak ada.
+      - **Bahasa:** teks bab ini diterjemahkan dari edisi bahasa Inggris. Kode, keluaran sel, dan label gambar tetap dalam bahasa Inggris, sama persis dengan edisi itu. Angka di teks memakai titik desimal (21.5) seperti yang dicetak sel, dan spasi sebagai pemisah ribuan (28 980).
+  - n: 2
+    en: e9f158b7b688
+    id: |
+      **Tujuan pembelajaran**
+
+      Di akhir bab ini Anda dapat:
+
+      1. Memasang GRASS dan paket Python pendukungnya, lalu memulai sesi GRASS dari Jupyter.
+      2. Menjelaskan apa itu *project*, *mapset*, dan *computational region* di GRASS, serta mengatur region yang sejajar dengan grid data.
+      3. Menulis permintaan CDS API yang valid untuk AgERA5 dan mengunduh sampel uji kecil.
+      4. Memperkirakan volume data dan jumlah peta sebelum memutuskan mengambil data 47 tahun.
+      5. Mengimpor satu hari data NetCDF ke GRASS dan menunjukkan bahwa hasilnya sama persis dengan sumbernya.
+  - n: 3
+    en: 709b9db474d8
+    id: |
+      ## 1. Apa yang dibangun seri ini
+
+      Seri ini mengikuti satu studi kasus dari data mentah sampai peta: data cuaca harian AgERA5 menjadi evapotranspirasi acuan (ET0) harian, ET0 menjadi Evaporative Demand Drought Index (EDDI), dan EDDI menjadi peta serta statistik kabupaten untuk tahun-tahun kekeringan di Indonesia bagian timur.
+
+      EDDI menggambarkan seberapa tidak lazim kebutuhan evaporatif (*evaporative demand*) dalam suatu jendela waktu, dibandingkan dengan jendela yang sama pada tahun-tahun lain, memakai probabilitas berbasis peringkat ([Hobbins et al., 2016](https://doi.org/10.1175/JHM-D-15-0121.1); [EDDI User Guide](https://psl.noaa.gov/eddi/pdf/EDDI_UserGuide_v1.0.pdf)). Persentil EDDI yang tinggi berarti kebutuhan evaporatif lebih tinggi daripada biasanya; kategori kekeringan ED0 sampai ED4 mencakup persentil ke-70 sampai ke-100.
+
+      | Bab | Langkah | Perangkat GRASS utama |
+      |---|---|---|
+      | 1 | Lingkungan kerja, akses data, impor pertama | `g.region`, `r.in.gdal` |
+      | 2 | GRASS untuk data iklim: pengantar | region, `r.mapcalc`, modul `t.*`, pygrass |
+      | 3 | Unduh dan impor data harian 47 tahun | `r.in.gdal`, `t.create`, `t.register` |
+      | 4 | ET acuan dihitung di GRASS, diperiksa terhadap ET0 milik AgERA5 | `r.mapcalc`, `t.rast.mapcalc` |
+      | 5 | EDDI | `t.rast.aggregate`, pemeringkatan |
+      | 6 | Peta, statistik kabupaten, dan ekspor | `grass.jupyter`, `t.rast.univar`, `r.out.gdal` |
+      | 7 | Awal musim hujan menurut dua definisi | `t.rast.aggregate.ds`, `t.rast.accumulate`, `t.rast.accdetect` |
+
+      Bab 4 menjelaskan mengapa ET0 dihitung lagi di GRASS padahal AgERA5 sudah menyediakannya: perhitungan ini mengajarkan aljabar raster pada persamaan nyata, dan ET0 milik AgERA5 menjadi pembanding independen bagi hasilnya.
+
+      Tiga konsep utama GRASS mendasari seluruh seri ini:
+
+      - **Computational region.** Setiap operasi raster berjalan pada satu grid (cakupan dan resolusi) yang Anda tetapkan secara eksplisit. Bagian 6 menunjukkan mengapa hal ini penting untuk AgERA5.
+      - **Space-time raster dataset (STRDS).** GRASS menyimpan cap waktu untuk setiap peta dan memiliki modul untuk mengagregasi dan menghitung deret waktu ([temporal framework](https://grass.osgeo.org/grass-stable/manuals/temporalintro.html)).
+      - **Modul yang dipanggil dari Python.** Setiap perangkat GRASS adalah sebuah modul. Pustaka [pygrass](https://grass.osgeo.org/grass-stable/manuals/libpython/pygrass_index.html) membungkus modul sebagai objek Python dan dapat menjalankan modul-modul yang saling independen secara paralel.
+  - n: 4
+    en: f6df63bef260
+    id: |
+      ## 2. Instalasi
+
+      Seri ini memakai satu environment conda bernama `climate` untuk GRASS, Jupyter, dan paket data Python. Berkas [`environment.yml`](../environment.yml) di repositori berisi daftar paketnya.
+
+      ### 2.1 Windows (conda-forge, dipakai untuk menulis seri ini)
+
+      [Halaman unduhan GRASS](https://grass.osgeo.org/download/) mencantumkan conda-forge sebagai salah satu sumber build Windows 64-bit. Di Miniforge Prompt, dari folder repositori:
+
+      ```
+      conda env create -f environment.yml
+      ```
+
+      **Satu langkah tambahan di Windows.** Build GRASS 8.5.0 dari conda-forge untuk Windows membutuhkan berkas `libomp140.x86_64.dll`, yaitu runtime OpenMP dari Microsoft, dan paketnya tidak menyertakan berkas itu. Tanpa berkas ini, setiap modul GRASS berhenti dengan kode galat `0xC0000135` ("DLL not found").
+
+      Microsoft menyatakan bahwa DLL ini tidak boleh didistribusikan ulang ([dokumentasi MSVC `/openmp`](https://learn.microsoft.com/en-us/cpp/build/reference/openmp-enable-openmp-2-0-support)). Solusi sementara (*workaround*) yang dipakai di sini adalah menyalin runtime OpenMP LLVM yang sudah dipasang conda-forge ke dalam environment, dengan nama yang diharapkan. Di PowerShell, dengan path yang disesuaikan dengan environment Anda:
+
+      ```
+      Copy-Item "$env:USERPROFILE\miniforge3\envs\climate\Library\bin\libomp.dll" "$env:USERPROFILE\miniforge3\envs\climate\Library\bin\libomp140.x86_64.dll"
+      ```
+
+      Untuk membatalkannya, hapus `libomp140.x86_64.dll`. Jika Anda memasang build `grass` yang lebih baru, periksa dulu apakah langkah ini masih diperlukan.
+
+      ### 2.2 Alternatif Windows: OSGeo4W
+
+      Halaman unduhan GRASS juga menawarkan installer OSGeo4W. Pada cara ini GRASS memakai Python-nya sendiri, dan Jupyter harus dipasang ke Python tersebut ([dokumentasi grass.jupyter](https://grass.osgeo.org/grass-stable/manuals/libpython/grass.jupyter.html)). Seri ini belum diuji dengan OSGeo4W.
+
+      ### 2.3 Linux, macOS, dan WSL
+
+      conda-forge menerbitkan paket `grass` 8.5.0 yang sama untuk Linux (64-bit) dan macOS (Intel dan Apple silicon), sehingga perintahnya pun sama: `conda env create -f environment.yml`. Langkah DLL OpenMP hanya berlaku untuk build Windows. Di dalam WSL, ikuti jalur Linux dan pakai path gaya Linux di `config.yml`. Platform-platform ini belum diuji untuk seri ini.
+
+      ### 2.4 Buka notebook ini dengan kernel yang tepat
+
+      Jalankan Jupyter dari environment yang sudah diaktifkan agar kernel memakai Python milik environment itu:
+
+      ```
+      conda activate climate
+      jupyter lab
+      ```
+
+      Jika Anda menjalankan Jupyter dengan cara lain (misalnya dari editor), daftarkan environment sekali saja dengan `python -m ipykernel install --user --name climate` dari environment yang aktif, lalu pilih kernel `climate`. Sel berikut menunjukkan Python mana yang sedang berjalan.
+  - n: 5
+    en: 0a32d5878de3
+    id: |
+      ## 3. Memulai GRASS dari Python
+
+      GRASS adalah sekumpulan program (modul) ditambah paket Python yang memanggilnya. Sebuah proses Python perlu diberi tahu di mana GRASS berada dan basis data mana yang dipakai. Bagian ini melakukannya langkah demi langkah agar setiap tahapannya terlihat jelas. Bab-bab berikutnya melakukan hal yang sama dengan satu panggilan `pgca.session.start()`.
+
+      ### 3.1 Sunting dan muat pengaturan
+
+      Setiap bab membaca [`config.yml`](../config.yml): folder data, area kajian (*area of interest*), periode studi, dan nama variabel AgERA5. **Sebelum menjalankan sel berikut, buka `config.yml` dan sunting bagian `paths` sesuai mesin Anda:**
+
+      - `grassdata`, `downloads`, dan `outputs` harus berupa path absolut di disk lokal, **di luar** folder yang disinkronkan ke cloud seperti OneDrive. Di Windows, folder Documents sering ikut disinkronkan, sehingga folder seperti `C:/grassdata` lebih aman. Di Linux atau macOS, pakai sesuatu seperti `/home/you/grassdata`.
+      - `agera5_archive` menunjuk ke folder berisi berkas AgERA5 tahunan yang sudah Anda miliki (susunan `{variable}/agera5_{variable}_{year}.nc`). Sebagian besar pembaca tidak memilikinya: isi dengan `null`, dan bab ini akan memakai unduhan uji dari CDS.
+
+      Sel ini memeriksa path tersebut dan berhenti dengan pesan jika ada yang tidak sesuai.
+  - n: 6
+    en: 01ee7c4b444c
+    id: |
+      ### 3.2 Siapkan lingkungan proses
+
+      Saat Anda menjalankan Python melalui `conda activate climate`, conda mengatur beberapa variabel untuk Anda. Kernel Jupyter atau editor sering menjalankan interpreter secara langsung, tanpa aktivasi. Di Windows, hal ini menyebabkan tiga kegagalan selama seri ini ditulis:
+
+      1. Modul GRASS tidak menemukan DLL-nya, karena folder `Library\bin` milik environment tidak ada di `PATH`.
+      2. Modul temporal gagal dengan `Could not load grass_raster` selama instalasi conda lain (Miniforge base) ada di `PATH` sistem. Menghapus entri tersebut memperbaikinya; pustaka mana yang bentrok tidak ditelusuri.
+      3. GDAL tidak dapat membuka berkas NetCDF, karena folder plugin-nya (`GDAL_DRIVER_PATH`) belum diatur.
+
+      `pg.prepare_env()` memperbaiki ketiganya, hanya untuk proses Python ini: fungsi ini menaruh folder environment di urutan pertama, menghapus instalasi conda lain dari `PATH`, dan mengarahkan variabel GDAL dan PROJ ke environment ini. Di Linux dan macOS fungsi ini tidak melakukan apa pun.
+  - n: 7
+    en: 6a6fc18108d9
+    id: |
+      ### 3.3 Temukan GRASS dan paket Python-nya
+
+      `grass --config python_path` mencetak folder yang berisi paket Python `grass`. Menambahkan folder itu ke `sys.path` membuat `grass.script` dan `grass.jupyter` dapat diimpor.
+  - n: 8
+    en: fab3441bd3ea
+    id: |
+      ### 3.4 Buat project
+
+      GRASS menyimpan data dalam susunan folder:
+
+      - **GRASS database** adalah folder biasa (`paths.grassdata` di `config.yml`);
+      - sebuah **project** di dalamnya memiliki satu sistem referensi koordinat untuk semua petanya;
+      - sebuah **mapset** di dalam project adalah ruang kerja. Setiap project memiliki mapset `PERMANENT`, dan seri ini menambahkan satu mapset per bab.
+
+      Materi lama menyebut project sebagai *location*; GRASS sudah menghentikan pemakaian nama itu ([GRASS projects](https://grass.osgeo.org/grass-stable/manuals/grass_projects.html)).
+
+      Berkas AgERA5 menyatakan lintang dan bujur WGS 84 (EPSG:4326) dalam variabel `crs`, sehingga project memakai EPSG:4326 dan tidak perlu reproyeksi. `pg.ensure_project()` membuat project hanya jika belum ada, lalu memeriksa bahwa project itu benar-benar terbentuk.
+  - n: 9
+    en: bc37d57d5f4b
+    id: |
+      ### 3.5 Buat mapset bab dan mulai sesi
+
+      `pg.ensure_mapset()` membuat mapset `ch01` sebagai folder biasa, tanpa menjalankan GRASS. `gj.init()` kemudian memulai sesi GRASS di dalam proses Python ini, bekerja di mapset tersebut. Dengan memberi setiap bab mapset-nya sendiri, peta-peta suatu bab tidak tercampur dengan peta bab lain.
+  - n: 10
+    en: f23ac6e32885
+    id: |
+      ### 3.6 Impor pygrass setelah sesi dimulai
+
+      Modul pygrass yang membaca raster dan region memuat pustaka C milik GRASS saat diimpor. Dalam pengujian, modul-modul itu gagal dengan `Could not load grass_gis` bila diimpor sebelum `gj.init()`, dan berhasil bila diimpor sesudahnya. Impor di sini, bukan di bagian atas notebook.
+
+      Seri ini memakai dua cara memanggil modul GRASS, dan keduanya menjalankan program yang sama:
+
+      - `Module("g.region", ...)` dari pygrass menjalankan modul sebagai objek Python; Bab 2 memakai objek yang sama untuk mengantrekan modul secara paralel.
+      - `gs.run_command(...)` dan `gs.parse_command(...)` dari `grass.script` menjalankan modul satu kali; `parse_command` juga mengubah keluaran teksnya menjadi dictionary Python.
+  - n: 11
+    en: "606253558537"
+    id: |
+      Bagian 3.2 sampai 3.5, ditambah pengaturan region dari `config.yml`, adalah apa yang dilakukan `pg.start(cfg, mapset="ch01")` di bab-bab berikutnya. Anda tetap mengimpor pygrass setelahnya.
+  - n: 12
+    en: 178e87ba8e48
+    id: |
+      ## 4. AgERA5
+
+      AgERA5 adalah dataset harian berisi variabel cuaca permukaan untuk pertanian, diturunkan dari reanalisis ERA5 dan diterbitkan oleh Copernicus Climate Change Service ([halaman dataset](https://cds.climate.copernicus.eu/datasets/sis-agrometeorological-indicators?tab=overview), DOI [10.24381/cds.6c68c9bb](https://doi.org/10.24381/cds.6c68c9bb), lisensi CC-BY). Fakta yang penting bagi seri ini, dari halaman dataset dan [panduan pengguna produk](https://confluence.ecmwf.int/x/3FmaE):
+
+      - **Grid:** 0.1 kali 0.1 derajat, lintang dan bujur reguler, global, harian, sejak 1979.
+      - **Versi:** halaman dataset menawarkan versi 1.1 dan 2.0. Versi 2.0 (Mei 2025) menambahkan evapotranspirasi acuan Penman-Monteith, kelembapan relatif minimum dan maksimum harian, defisit tekanan uap pada suhu maksimum, dan fraksi durasi presipitasi. Seri ini memakai versi 2.0.
+      - **Batas hari:** nilai diagregasi menurut hari *lokal*, bukan hari UTC. Panduan pengguna produk mencatat selisih 2 sampai 3 jam di sebagian wilayah Asia.
+      - **Latensi:** data ERA5 sumbernya tersedia sekitar satu minggu setelah waktu nyata.
+      - **ET acuan:** AgERA5 menghitung ET0 dengan metode Penman-Monteith FAO-56.
+      - **Masalah yang diketahui:** versi 2.0 memiliki artefak kecepatan angin di beberapa titik grid dataran tinggi; periksa angin di daerah pegunungan sebelum memercayai ET0 di sana.
+
+      Tabel di bawah mencantumkan variabel yang dipakai seri ini, sebagaimana tercatat di `config.yml`: nama yang Anda kirim ke CDS, statistiknya, dan nama variabel di dalam berkas NetCDF yang Anda terima.
+  - n: 13
+    en: a598d1889274
+    id: |
+      ## 5. Mengakses Climate Data Store
+
+      ### 5.1 Akun dan kunci API
+
+      1. Daftar di [CDS](https://cds.climate.copernicus.eu/) lalu masuk (*log in*).
+      2. Buka halaman dataset AgERA5 dan setujui lisensinya di tab *Download*. Permintaan API akan gagal sampai Anda melakukannya.
+      3. Salin token akses pribadi Anda dari [halaman petunjuk API](https://cds.climate.copernicus.eu/how-to-api).
+      4. Buat berkas teks bernama `.cdsapirc` di folder home Anda (`C:\Users\<you>` di Windows) yang berisi tepat dua baris:
+
+      ```
+      url: https://cds.climate.copernicus.eu/api
+      key: <your-personal-access-token>
+      ```
+
+      Baris key hanya berisi token, tanpa apa pun di depannya. Klien API membutuhkan `cdsapi` 0.7.7 atau yang lebih baru. Tulis berkas ini secara manual, bukan dari sel notebook, agar token tidak pernah tersimpan di dalam notebook.
+
+      Sel berikut memeriksa berkas itu tanpa mencetak token Anda. Sel ini hanya memeriksa formatnya; bagian 5.3 menunjukkan apakah CDS menerima token tersebut.
+  - n: 14
+    en: b34f2e197ea0
+    id: |
+      ### 5.2 Tanyakan ke CDS permintaan mana yang valid
+
+      Anda tidak perlu menebak kata kunci permintaan. CDS menerbitkan formulir permintaan setiap dataset dalam format JSON, dan sebuah endpoint *constraints* menyebutkan kombinasi mana yang diizinkan. Sel berikut menanyakan, untuk setiap variabel di `config.yml`, statistik mana yang diterima versi 2.0. Kedua panggilan ini tidak memerlukan kunci Anda.
+  - n: 15
+    en: 417ada14cfba
+    id: |
+      Periksa bahwa setiap `config statistic` muncul dalam daftar yang diizinkan. Titik embun dan angin hanya menerima rerata 24 jam; radiasi matahari dan ET acuan tidak memakai statistik sama sekali.
+
+      ### 5.3 Unduh sampel uji
+
+      Satu variabel (suhu maksimum harian), satu hari, di wilayah NTT. Tanggal apa pun bisa dipakai; tanggal ini dipakai lagi di bagian 8. Daftar `area` berurutan utara, barat, selatan, timur. Sel ini melewatkan unduhan jika berkasnya sudah ada, dan menulis ke `paths.downloads`, di luar repositori.
+
+      Atur `RUN_DOWNLOAD = False` hanya jika Anda sudah mengisi `agera5_archive` di `config.yml` dan ingin bekerja dari arsip itu saja.
+  - n: 16
+    en: f81ea4cdc3bf
+    id: |
+      Saat bab ini diuji, CDS mengirimkan arsip zip berukuran 28 980 byte yang berisi satu berkas NetCDF. Sel berikut mengekstraknya, dan juga menerima berkas NetCDF biasa seandainya format pengirimannya berubah. Sel ini mencetak apa yang diterima.
+  - n: 17
+    en: b40eaaf65183
+    id: |
+      ### 5.4 Lihat isi berkas
+
+      Buka berkas dengan xarray sebelum mengimpor apa pun. Periksa nama variabel, satuan, ukuran grid, dan koordinatnya. Saat bab ini diuji, berkas itu berisi 32 kali 64 sel: tepat area NTT, jadi `area` memotong data di sisi server. Grid berukuran 1801 kali 3600 berarti Anda menerima data seluruh bola bumi. Jika Anda mengisi arsip lokal, berkas tahunannya untuk variabel yang sama juga ditampilkan.
+  - n: 18
+    en: 886fcccaa1e3
+    id: |
+      Sel berikut membuka setiap berkas dengan xarray dan mencetak dimensi, atribut `units`, serta pusat sel pertama dan terakhir sepanjang lintang dan bujur untuk variabel Tmax. Membuka berkas dengan cara ini hanya membaca header dan koordinatnya, bukan datanya.
+  - n: 19
+    en: 4c4bb90c7d51
+    id: |
+      **Lihat dulu sebelum lanjut.** Plot variabelnya sebelum Anda mengimpornya. Pulau-pulau NTT seharusnya menampilkan nilai dan laut seharusnya kosong, karena AgERA5 hanya memiliki nilai di daratan dan xarray mengubah nilai isian (*fill value*) berkas menjadi `NaN` (dihitung sebagai null di baris yang dicetak). Nilainya adalah suhu udara maksimum harian dalam kelvin (kurangi 273.15 untuk mendapatkan derajat Celsius), jadi seharusnya terbaca sebagai suhu hari yang hangat, bukan nilai mendekati 0 K atau dalam ribuan. Plot yang kosong, nilai di atas laut, atau garis pantai yang jauh lebih luas daripada area yang Anda minta berarti variabel yang salah, berkas yang salah, atau data seluruh bola bumi. Berkas arsip dipotong ke area NTT di sini agar Anda dapat membandingkannya dengan unduhan uji.
+  - n: 20
+    en: d3a8ebd4e9eb
+    id: |
+      Dua detail dalam deskripsi yang dicetak sebelum peta akan muncul lagi nanti:
+
+      - Pusat sel berada pada kelipatan 0.1 derajat. Bagian 6 memakainya untuk menempatkan region.
+      - Langkah koordinat di berkas yang tersimpan tidak tepat 0.1 (`lat step` menunjukkan pembulatannya). Saat seri ini ditulis, memilih area NTT dengan rentang float seperti `lat=slice(-8.0, -11.1)` menghasilkan 31 kali 63 sel, bukan 32 kali 64. Karena itu bagian 8 memilih sel berdasarkan pusat terdekat.
+  - n: 21
+    en: 99c60eb29b93
+    id: |
+      ## 6. Sejajarkan computational region dengan grid AgERA5
+
+      GRASS menghitung setiap hasil raster pada **computational region** yang sedang berlaku: cakupannya (tepi utara, selatan, barat, timur) dan resolusinya. Peta yang selnya tidak sejajar dengan region akan di-resample secara langsung, selalu dengan metode tetangga terdekat (*nearest neighbour*); metode lain memerlukan langkah `r.resamp.*` yang eksplisit ([pengantar raster](https://grass.osgeo.org/grass-stable/manuals/rasterintro.html)).
+
+      **Pusat** sel AgERA5 berada pada kelipatan 0.1 derajat, sehingga **tepi** selnya berada pada x.x5. Region dengan tepi pada derajat bulat, seperti utara 10, selatan -10, bergeser setengah sel: setiap pusat sel region jatuh di batas antara sel-sel data. Area di `config.yml` memakai tepi yang berakhiran .05. `pg.is_grid_aligned()` memeriksa hal itu.
+  - n: 22
+    en: 6dabc72c0389
+    id: |
+      Sekarang atur region ke area aktif dengan modul `g.region`, dipanggil lewat `Module` pygrass, lalu baca kembali dengan `Region()` pygrass. Region adalah pengaturan milik mapset: region tetap berlaku untuk semua sel berikutnya sampai Anda mengubahnya lagi.
+  - n: 23
+    en: a48fdf1f2e06
+    id: |
+      Pusat sel pertama jatuh pada kelipatan 0.1, tempat AgERA5 memiliki nilai. Bagian 8 memeriksa bahwa setiap sel cocok.
+
+      **Lihat dulu sebelum lanjut.** Sel berikut menggambar pojok barat laut region yang baru Anda atur, di atas pusat-pusat sel AgERA5 yang dibaca dari berkas unduhan (atau arsip). Garis tegas adalah sel-sel region Anda; garis putus-putus adalah region yang sama yang digeser setengah sel ke utara dan timur, yaitu kasus tidak sejajar yang diuji di bagian 8. Pada region yang sejajar, setiap titik berada di tengah sel bergaris tegas; pada region yang digeser, titik-titik berada di pojok sel bergaris putus-putus, sehingga setiap sel region sama dekatnya dengan empat sel data. Baris yang dicetak menampilkan jarak terbesar dari pusat sel region ke pusat sel berkas terdekat di seluruh region: nilainya seharusnya nol (sampai batas pembulatan floating-point) untuk region yang sejajar, dan setengah sel untuk region yang digeser. Sel ini hanya menggambar; region tidak diubah.
+  - n: 24
+    en: bf2a8623fbea
+    id: |
+      ## 7. Rencanakan volume data dan jumlah peta
+
+      Setiap angka di bagian ini dihitung dari `config.yml` atau diukur di disk.
+
+      - **Ukuran analisis** bertambah seiring luas area: jumlah sel di area, dikali jumlah hari, dikali 4 byte per nilai. Tabel menunjukkan ukuran tanpa kompresi; GRASS mengompresi raster di disk, dan sel laut (null di AgERA5) terkompresi dengan baik.
+      - **Ukuran unduhan** mengikuti luas area, karena `area` memotong data di sisi server (bagian 5.4): satu hari satu variabel di wilayah NTT berukuran 28 980 byte. Satu berkas tahunan seluruh bola bumi dari arsip lokal berukuran sekitar 2.5 GB per variabel.
+      - **Jumlah peta.** GRASS menyimpan setiap hari sebagai peta raster tersendiri, sehingga rekaman harian yang panjang berarti banyak peta.
+
+      Periode berakhir pada 31 Desember 2025 karena data 2026 belum lengkap saat seri ini ditulis.
+  - n: 25
+    en: 68dbe45d10c1
+    id: |
+      Tabel di atas dihitung dari `config.yml`. Sel berikut mengukur berkas yang benar-benar ada di disk: unduhan uji dan, jika Anda mengisinya, berkas arsip tahunan.
+  - n: 26
+    en: 5c7b544ad0dd
+    id: |
+      **Rencana yang dipakai di seri ini**
+
+      | Item | Lokasi | Catatan |
+      |---|---|---|
+      | GRASS database | `paths.grassdata` | disk lokal, di luar OneDrive |
+      | Unduhan mentah | `paths.downloads` | disimpan sampai diimpor dan diperiksa |
+      | Keluaran (GeoTIFF, NetCDF, gambar) | `paths.outputs` | yang Anda bagikan |
+      | Impor mentah: satu mapset `agera5` untuk keenam variabel; ET0 dan EDDI: masing-masing satu mapset | project GRASS | pilihan seri ini; Bab 3 menjelaskan mengapa satu mapset, bukan satu per variabel |
+
+      Kembangkan dan uji di `ntt` terlebih dahulu: impor satu hari memakan waktu 1.2 sampai 1.4 detik di sana dalam dua kali percobaan (bagian 8). Ganti `active_aoi` menjadi `indonesia` di `config.yml` hanya setelah sebuah bab berjalan dengan baik.
+  - n: 27
+    en: 03cf30ed3e26
+    id: |
+      ## 8. Impor pertama, dan bukti bahwa hasilnya sama dengan sumber
+
+      `r.in.gdal` mengimpor berkas raster melalui GDAL, di sini memakai driver netCDF yang diperiksa di bagian 3.2 ([r.in.gdal](https://grass.osgeo.org/grass-stable/manuals/r.in.gdal.html)). Dengan flag `-r`, modul ini hanya membaca bagian berkas yang bertumpang tindih dengan region saat ini, sehingga impor dari berkas global tetap kecil.
+
+      Setiap hari adalah satu band GDAL. Dalam berkas arsip tahunan, 1 Juli 2015 adalah band 182 (urutan hari dalam tahun). Unduhan uji satu hari hanya memiliki satu band. Sel berikut memilih arsip jika Anda memilikinya, dan unduhan uji jika tidak.
+  - n: 28
+    en: 7525b2eae5a5
+    id: |
+      Dari unduhan uji yang sudah terpotong, peta hasil impor tepat sama dengan region (32 kali 64), karena berkasnya berhenti di tepi region. Dari berkas arsip tahunan, hasilnya lebih besar satu baris dan satu kolom (33 kali 65). GDAL membaca ukuran sel berkas sebagai 0.099999999999994 derajat, sedikit kurang dari 0.1, sehingga tepi selatan dan timur region masuk sedikit sekali ke baris dan kolom berikutnya, dan `-r` mempertahankannya. Ini tidak berbahaya: perhitungan memakai region, bukan cakupan peta itu sendiri. Ini juga alasan bab-bab berikutnya mengatur region dari `config.yml`, tidak pernah dari peta hasil impor (`g.region raster=...`).
+
+      **Lihat dulu sebelum lanjut.** Tampilkan peta yang baru Anda impor, sebagaimana GRASS melihatnya di region saat ini. Peta itu seharusnya mirip berkas sumber di bagian 5.4: ada nilai di pulau-pulau, laut kosong, dan jumlah sel di baris yang dicetak sama dengan jumlah baris kali kolom region. Peta yang seluruhnya null, sederet sel null di sepanjang satu tepi, atau pulau-pulau yang tampak bergeser dibandingkan plot bagian 5.4 menandakan band yang salah, region yang tidak mencakup berkas, atau region yang tidak sejajar.
+  - n: 29
+    en: b74b79c1512a
+    id: |
+      `r.univar` mencetak statistik ringkasan sebuah peta di region saat ini; `flags="g"` meminta keluaran `key=value` yang diubah `parse_command` menjadi dictionary. Nilai `n` (sel valid) ditambah `null_cells` seharusnya sama dengan jumlah sel di baris pratinjau di atas, dan nilai minimum, rerata, dan maksimumnya seharusnya sama dengan baris itu sampai digit yang ditampilkan.
+  - n: 30
+    en: d2bff0604413
+    id: |
+      Sekarang baca sel-sel yang sama langsung dengan xarray lalu bandingkan. Sel dipilih berdasarkan pusat terdekat dengan toleransi yang ketat; sel region yang tidak tercakup berkas akan kosong dan ikut dihitung.
+  - n: 31
+    en: 2ae8710221bf
+    id: |
+      **Lihat dulu sebelum lanjut.** Sel berikut menggambar dua array yang dibandingkan oleh pemeriksaan tadi, dengan satu skala warna, lalu selisih keduanya dengan skala yang berpusat di nol. Peta GRASS dan array sumber seharusnya tidak dapat dibedakan sel demi sel, dengan laut kosong yang sama. Selisihnya seharusnya nol di setiap sel daratan, sehingga minimum, rerata, dan maksimum yang dicetak semuanya 0.00 K dan panelnya berwarna netral tunggal; ketika semua selisih bernilai nol, rentang bilah warna tidak membawa informasi apa pun. Selisih yang mengikuti garis pantai, atau sederet sel bukan nol di sepanjang satu tepi, berarti ada pergeseran setengah sel atau band yang salah.
+  - n: 32
+    en: "528393744c97"
+    id: |
+      Nilai yang identik dan pola null yang identik menunjukkan bahwa region sejajar dengan grid, tidak ada yang di-resample, dan band yang dipilih memang 1 Juli. AgERA5 hanya memiliki nilai di daratan, sehingga sel laut bernilai null.
+
+      Untuk melihat akibat region yang tidak sejajar, geser region setengah sel lalu bandingkan. GRASS kini melakukan resample dengan tetangga terdekat, sehingga statistiknya berubah walaupun datanya tidak. Angka persisnya berbeda antara unduhan yang terpotong dan berkas arsip, karena region yang digeser menjangkau setengah sel melewati tepi berkas yang terpotong. Blok `try`/`finally` mengembalikan region yang sejajar meskipun ada langkah yang gagal.
+  - n: 33
+    en: af9b25e77382
+    id: |
+      Terakhir, daftarkan peta itu ke sebuah space-time raster dataset. Bab 3 melakukan ini untuk setiap hari dari setiap variabel; di sini hanya satu peta, untuk memeriksa bahwa temporal framework berfungsi. `temporaltype="absolute"` berarti tanggal kalender sungguhan, dan `semantictype` menyatakan apa yang diwakili nilainya (di sini maksimum harian). Di `t.register`, `start` dengan `increment="1 days"` dan `flags="i"` memberi peta itu rentang waktu berlaku satu hari.
+  - n: 34
+    en: 740d2f9ecce4
+    id: |
+      ## 9. Checkpoint
+
+      Pemeriksaan ini membaca keadaan terkini dari GRASS, sehingga akan gagal dengan jelas jika ada sesuatu yang dibutuhkan bab-bab berikutnya ternyata tidak ada. Sel ini juga mengukur ruang disk yang dipakai bab ini.
+  - n: 35
+    en: 1d02d89c00c7
+    id: |
+      ## Ringkasan
+
+      Yang kini sudah ada:
+
+      - **Environment:** environment `climate` dengan GRASS 8.5, dijalankan dari Python dengan `pg.prepare_env()`, `gj.init()`, dan pygrass.
+      - **GRASS database** (`paths.grassdata`): project `pgca_agera5` (EPSG:4326) dengan mapset `PERMANENT` dan `ch01`. Di `ch01`: peta `tmax_20150701` dan space-time dataset `tmax_test`.
+      - **Unduhan** (`paths.downloads/ch01`): berkas uji satu hari, jika Anda menjalankan bagian 5.3.
+      - **Sudah diperiksa:** format `.cdsapirc`, kata kunci permintaan terhadap formulir milik CDS sendiri, region terhadap grid AgERA5, dan nilai hasil impor terhadap berkas sumber.
+
+      **Bab 2** dimulai dari `pg.start(cfg, mapset="ch02")`, memakai ulang project dan region yang sama, lalu membahas region lebih dalam, aljabar raster dengan `r.mapcalc`, nilai null, temporal framework, dan cara menjalankan modul secara paralel dengan pygrass.
+
+      ## Pemecahan masalah
+
+      | Gejala | Penyebab | Solusi |
+      |---|---|---|
+      | Modul GRASS keluar dengan `0xC0000135`, atau pembuatan project gagal (Windows) | `libomp140.x86_64.dll` tidak ada | bagian 2.1 |
+      | `Could not load grass_raster` dari modul `t.*` (Windows) | ada instalasi conda lain di `PATH` | jalankan `pg.prepare_env()` sebelum mengimpor GRASS (bagian 3.2) |
+      | `Could not load grass_gis` saat mengimpor pygrass | pygrass diimpor sebelum `gj.init()` | impor setelah sesi dimulai (bagian 3.6) |
+      | `r.in.gdal`: unable to open datasource pada berkas `.nc` | plugin netCDF GDAL tidak ada atau tidak ditemukan | pasang `libgdal-netcdf`; jalankan `pg.prepare_env()` |
+      | `ValueError ... not an absolute path` atau `inside OneDrive` | path di `config.yml` | bagian 3.1 |
+      | Permintaan CDS ditolak | lisensi belum disetujui, atau kata kunci tidak valid | setujui lisensi di halaman dataset; periksa bagian 5.2 |
+
+      ## Referensi
+
+      - Copernicus Climate Change Service. Agrometeorological indicators from 1979 to present derived from reanalysis (AgERA5). DOI: [10.24381/cds.6c68c9bb](https://doi.org/10.24381/cds.6c68c9bb). Panduan pengguna produk: <https://confluence.ecmwf.int/x/3FmaE>
+      - Copernicus Climate Data Store. How to use the CDS API: <https://cds.climate.copernicus.eu/how-to-api>
+      - GRASS Development Team. Download and install: <https://grass.osgeo.org/download/>
+      - GRASS Development Team. GRASS projects: <https://grass.osgeo.org/grass-stable/manuals/grass_projects.html>
+      - GRASS Development Team. Raster introduction: <https://grass.osgeo.org/grass-stable/manuals/rasterintro.html>
+      - GRASS Development Team. Temporal framework introduction: <https://grass.osgeo.org/grass-stable/manuals/temporalintro.html>
+      - GRASS Development Team. grass.jupyter: <https://grass.osgeo.org/grass-stable/manuals/libpython/grass.jupyter.html>
+      - GRASS Development Team. PyGRASS: <https://grass.osgeo.org/grass-stable/manuals/libpython/pygrass_index.html>
+      - GRASS Development Team. r.in.gdal: <https://grass.osgeo.org/grass-stable/manuals/r.in.gdal.html>
+      - Hobbins, M. T., Wood, A., McEvoy, D. J., Huntington, J. L., Morton, C., Anderson, M., dan Hain, C. (2016). The Evaporative Demand Drought Index. Part I: Linking drought evolution to variations in evaporative demand. *Journal of Hydrometeorology*, 17(6), 1745-1761. DOI: [10.1175/JHM-D-15-0121.1](https://doi.org/10.1175/JHM-D-15-0121.1)
+      - Lukas, J., Hobbins, M., Rangwala, I., dan tim EDDI (2017). The EDDI User Guide, v1.0. <https://psl.noaa.gov/eddi/pdf/EDDI_UserGuide_v1.0.pdf>
+      - Microsoft. /openmp (Enable OpenMP Support): <https://learn.microsoft.com/en-us/cpp/build/reference/openmp-enable-openmp-2-0-support>

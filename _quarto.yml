@@ -1,0 +1,152 @@
+project:
+  type: website
+  # Rendered pages are not committed: the GitHub Actions workflow renders and publishes them.
+  # Quarto writes _site/ and its cache .quarto/ inside the project: render outside cloud-synced folders.
+  output-dir: _site
+  render:
+    - "index.qmd"
+    - "en/*.qmd"
+    - "en/*.ipynb"
+    - "id/*.qmd"
+    - "id/*.ipynb"
+  # The chapters link to these repository files (../config.yml and so on), so they are copied into
+  # the site at the same paths.
+  resources:
+    - config.yml
+    - environment.yml
+    - src/pgca/*.py
+    - assets/fonts/
+    - assets/brand/
+
+# The chapters are executed notebooks: their outputs are stored in the files, and rendering never runs
+# them. Building the site needs Quarto only, not GRASS or the data.
+execute:
+  enabled: false
+
+# Same structure as osgeo.id (repository osgeoid/osgeoid.github.io): English under en/, Indonesian under
+# id/, at mirrored paths; each folder's _metadata.yml sets lang. assets/i18n.lua (copied from osgeo.id)
+# pairs each page with its counterpart for the EN/ID toggle. assets/ledger-links.lua links "ledger X"
+# citations to the sources page.
+lang: en
+filters:
+  - assets/i18n.lua
+  - assets/ledger-links.lua
+  - assets/callouts.lua
+osgeoid:
+  site-url: https://osgeo.id/pygrass-climate-analysis/
+
+website:
+  title: "Drought and rainy-season analysis with GRASS and Python"
+  site-url: https://osgeo.id/pygrass-climate-analysis/
+  favicon: assets/brand/osgeoid-emblem-circle.png
+  page-navigation: true
+  search:
+    location: navbar
+    type: overlay
+  repo-url: https://github.com/osgeoid/pygrass-climate-analysis
+  repo-branch: main
+  repo-actions: [source, issue]
+
+  # Bilingual navbar, as on osgeo.id: CSS (custom.scss, "Bilingual labels") shows the en-only items on
+  # English pages and the id-only items on Indonesian pages.
+  navbar:
+    logo: assets/brand/osgeoid-logo-color.svg
+    logo-alt: "OSGeo Indonesia"
+    logo-href: https://osgeo.id/
+    title: false
+    left:
+      - href: en/index.qmd
+        text: '<span class="en-only">Drought and rainy season</span>'
+      - href: id/index.qmd
+        text: '<span class="id-only">Kekeringan dan musim hujan</span>'
+      - text: '<span class="en-only">Chapters</span>'
+        menu:
+          - en/01-setup-and-data-planning.ipynb
+          - en/02-grass-for-climate.ipynb
+          - en/03-import-and-qc.ipynb
+          - en/04-reference-et.ipynb
+          - en/05-eddi.ipynb
+          - en/06-analysis-and-communication.ipynb
+          - en/07-rainy-season-onset.ipynb
+      - text: '<span class="id-only">Bab</span>'
+        menu:
+          - id/01-setup-and-data-planning.ipynb
+          - id/02-grass-for-climate.ipynb
+          - id/03-import-and-qc.ipynb
+          - id/04-reference-et.ipynb
+          - id/05-eddi.ipynb
+          - id/06-analysis-and-communication.ipynb
+          - id/07-rainy-season-onset.ipynb
+      - href: en/sources.qmd
+        text: '<span class="en-only">Sources</span>'
+      - href: id/sources.qmd
+        text: '<span class="id-only">Sumber</span>'
+    right:
+      - href: id/index.qmd
+        text: '<span class="en-only lang-toggle" lang="id"><span aria-hidden="true">ID</span><span class="visually-hidden">Bahasa Indonesia</span></span>'
+      - href: en/index.qmd
+        text: '<span class="id-only lang-toggle" lang="en"><span aria-hidden="true">EN</span><span class="visually-hidden">English</span></span>'
+      - href: https://osgeo.id/
+        text: osgeo.id
+      - icon: github
+        href: https://github.com/osgeoid/pygrass-climate-analysis
+        aria-label: GitHub
+
+  # One sidebar per language, for the previous/next links at the foot of each chapter.
+  sidebar:
+    - id: en
+      style: floating
+      contents:
+        - en/index.qmd
+        - en/01-setup-and-data-planning.ipynb
+        - en/02-grass-for-climate.ipynb
+        - en/03-import-and-qc.ipynb
+        - en/04-reference-et.ipynb
+        - en/05-eddi.ipynb
+        - en/06-analysis-and-communication.ipynb
+        - en/07-rainy-season-onset.ipynb
+        - en/sources.qmd
+    - id: id
+      style: floating
+      contents:
+        - id/index.qmd
+        - id/01-setup-and-data-planning.ipynb
+        - id/02-grass-for-climate.ipynb
+        - id/03-import-and-qc.ipynb
+        - id/04-reference-et.ipynb
+        - id/05-eddi.ipynb
+        - id/06-analysis-and-communication.ipynb
+        - id/07-rainy-season-onset.ipynb
+        - id/sources.qmd
+
+  page-footer:
+    left: |
+      <span class="t-en">A tutorial series by OSGeo Indonesia.</span><span class="t-id">Seri tutorial dari OSGeo Indonesia.</span>
+      <a href="https://osgeo.id/">osgeo.id</a>
+      <br><a class="t-en" href="https://osgeo.id/en/privacy.html">Privacy</a><a class="t-id" href="https://osgeo.id/id/privacy.html">Privasi</a>
+      &middot; <a href="#" class="consent-settings"><span class="t-en">Cookie settings</span><span class="t-id">Pengaturan cookie</span></a>
+    right: |
+      <span class="t-en">Code and text under the</span><span class="t-id">Kode dan teks berlisensi</span>
+      <a href="https://github.com/osgeoid/pygrass-climate-analysis/blob/main/LICENSE">Mozilla Public License 2.0</a>
+
+format:
+  html:
+    theme:
+      - cosmo
+      - assets/css/custom.scss
+      - assets/css/tutorial.scss
+    css:
+      - assets/css/fonts.css
+    title-block-style: none
+    toc: true
+    toc-depth: 2
+    # MathML is drawn by the browser itself: no script from a third-party server, as on osgeo.id.
+    html-math-method: mathml
+    code-overflow: wrap
+    code-copy: true
+    include-after-body:
+      - assets/html/lang-switcher.html
+      # Consent banner and visitor statistics, shared by osgeo.id and all its tutorials. It is
+      # maintained in osgeoid/osgeoid.github.io (assets/js/consent.js); do not copy it here.
+      - text: |
+          <script src="https://osgeo.id/assets/js/consent.js"></script>
